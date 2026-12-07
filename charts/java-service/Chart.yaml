@@ -3,8 +3,9 @@ name: java-service
 description: >-
   Golden Path for Spring Boot microservices: secure deployment by default,
   OpenTelemetry Java Agent injected without code changes (traces -> Tempo,
-  metrics -> Prometheus, logs -> Loki) and Azure SQL / Event Hubs wiring.
+  metrics -> Prometheus, logs -> Loki) and Azure SQL / Event Hubs wiring,
+  with Kubernetes Secrets (local) or Workload Identity (AKS, no secrets).
 type: application
-version: 0.1.0
+version: 0.2.0
 appVersion: "0.1.0"
 keywords: [java, spring-boot, opentelemetry, golden-path]

@@ -4,8 +4,9 @@
 #   - Azure SQL         (logical server + database)
 #
 # Default target: Floci-AZ at https://localhost:4577 (local emulator).
-# `target = "azure"` enables the resources the emulator does not support.
-# Real Azure also needs a different provider block (untested).
+# `target = "azure"` enables the resources the emulator does not support and
+# turns off every key and password: services authenticate with Workload Identity
+# (workload-identity.tf). Real Azure is validated with `terraform test` only.
 #
 # Requirements (local):
 #   1. docker compose -f infra/floci/compose.yaml up -d
@@ -41,6 +42,12 @@ variable "target" {
     condition     = contains(["floci", "azure"], var.target)
     error_message = "target must be 'floci' or 'azure'."
   }
+}
+
+variable "subscription_id" {
+  description = "Azure only: subscription to deploy to. Null: ARM_SUBSCRIPTION_ID."
+  type        = string
+  default     = null
 }
 
 variable "floci_metadata_host" {
@@ -143,15 +150,23 @@ provider "azurerm" {
     }
   }
 
-  # Against Floci-AZ. For real Azure, remove these lines and authenticate with
-  # OIDC/Managed Identity from the pipeline (never with secrets in the repo).
-  environment     = "stack"
-  metadata_host   = var.floci_metadata_host
-  use_cli         = false
-  subscription_id = "00000000-0000-0000-0000-000000000001"
-  tenant_id       = "00000000-0000-0000-0000-000000000002"
-  client_id       = "11111111-1111-1111-1111-111111111111"
-  client_secret   = "floci-az-dev-secret"
+  # Real Azure: storage accounts have no shared key, so data-plane calls use Entra ID.
+  storage_use_azuread = !local.is_emulator
+
+  # Floci-AZ: its dev app (not a secret). Real Azure: az login locally, or the
+  # pipeline's OIDC federation through ARM_* variables; never secrets in the repo.
+  environment     = local.is_emulator ? "stack" : "public"
+  metadata_host   = local.is_emulator ? var.floci_metadata_host : null
+  use_cli         = !local.is_emulator
+  subscription_id = local.is_emulator ? "00000000-0000-0000-0000-000000000001" : var.subscription_id
+  tenant_id       = local.is_emulator ? "00000000-0000-0000-0000-000000000002" : null
+  client_id       = local.is_emulator ? "11111111-1111-1111-1111-111111111111" : null
+  client_secret   = local.is_emulator ? "floci-az-dev-secret" : null
+}
+
+# Real Azure: whoever runs Terraform becomes the SQL Entra admin.
+data "azurerm_client_config" "current" {
+  count = local.is_emulator ? 0 : 1
 }
 
 resource "random_string" "suffix" {
@@ -201,7 +216,9 @@ resource "azurerm_eventhub_namespace" "this" {
   sku                 = "Standard"
   capacity            = 1
   minimum_tls_version = "1.2"
-  tags                = local.tags
+  # No SAS keys: senders and receivers use Entra ID (workload-identity.tf).
+  local_authentication_enabled = false
+  tags                         = local.tags
 }
 
 # Floci-AZ: event hubs do NOT exist in ARM (404) -> they are created in compose.yaml.
@@ -223,18 +240,6 @@ resource "azurerm_eventhub_consumer_group" "this" {
   resource_group_name = azurerm_resource_group.this.name
 }
 
-# Least privilege: the service does NOT use RootManageSharedAccessKey.
-resource "azurerm_eventhub_namespace_authorization_rule" "app" {
-  count = local.is_emulator ? 0 : 1
-
-  name                = "${var.service_name}-send-listen"
-  namespace_name      = azurerm_eventhub_namespace.this[0].name
-  resource_group_name = azurerm_resource_group.this.name
-  listen              = true
-  send                = true
-  manage              = false
-}
-
 # ----------------------------------------------------------------------------
 # Checkpoint store for Event Hubs consumers (Blob Storage)
 # EventProcessorClient keeps partition ownership and offsets here, so a
@@ -250,6 +255,9 @@ resource "azurerm_storage_account" "checkpoints" {
   account_replication_type        = "LRS"
   min_tls_version                 = "TLS1_2"
   allow_nested_items_to_be_public = false
+  # Real Azure: no account key, Entra ID only (the emulator's Blob only speaks Shared Key).
+  shared_access_key_enabled       = local.is_emulator
+  default_to_oauth_authentication = !local.is_emulator
   tags                            = local.tags
 }
 
@@ -264,14 +272,25 @@ resource "azurerm_storage_container" "checkpoints" {
 # ----------------------------------------------------------------------------
 
 resource "azurerm_mssql_server" "this" {
-  name                         = "sql-${local.prefix}"
-  resource_group_name          = azurerm_resource_group.this.name
-  location                     = azurerm_resource_group.this.location
-  version                      = "12.0"
-  administrator_login          = "sqladmin"
-  administrator_login_password = random_password.sql_admin.result
+  name                = "sql-${local.prefix}"
+  resource_group_name = azurerm_resource_group.this.name
+  location            = azurerm_resource_group.this.location
+  version             = "12.0"
+  # Floci-AZ: SQL login with a password. Real Azure: Entra ID only, no password.
+  administrator_login          = local.is_emulator ? "sqladmin" : null
+  administrator_login_password = local.is_emulator ? random_password.sql_admin.result : null
   minimum_tls_version          = "1.2"
   tags                         = local.tags
+
+  dynamic "azuread_administrator" {
+    for_each = local.is_emulator ? [] : [data.azurerm_client_config.current[0]]
+    content {
+      login_username              = "terraform-deployer"
+      object_id                   = azuread_administrator.value.object_id
+      tenant_id                   = azuread_administrator.value.tenant_id
+      azuread_authentication_only = true
+    }
+  }
 }
 
 resource "azurerm_mssql_database" "app" {
@@ -316,7 +335,8 @@ resource "azurerm_mssql_firewall_rule" "allow_azure_services" {
 }
 
 # ----------------------------------------------------------------------------
-# Outputs: exactly what the Helm chart consumes (Kubernetes Secret)
+# Outputs: exactly what the Helm chart consumes (Kubernetes Secret). Floci-AZ only:
+# on real Azure there are no keys or passwords (see helm_values in workload-identity.tf).
 # ----------------------------------------------------------------------------
 
 locals {
@@ -326,15 +346,16 @@ locals {
     "SharedAccessKeyName=RootManageSharedAccessKey;",
     "SharedAccessKey=devkey;",
     "UseDevelopmentEmulator=true;",
-  ]) : azurerm_eventhub_namespace_authorization_rule.app[0].primary_connection_string
+  ]) : null
 
   # Floci-AZ serves Blob path-style on its single port (plain HTTP inside the cluster).
+  checkpoint_store_endpoint = local.is_emulator ? "http://${var.data_plane_host}:${split(":", var.floci_metadata_host)[1]}/${azurerm_storage_account.checkpoints.name}" : azurerm_storage_account.checkpoints.primary_blob_endpoint
   checkpoint_store_connection_string = local.is_emulator ? join("", [
     "DefaultEndpointsProtocol=http;",
     "AccountName=${azurerm_storage_account.checkpoints.name};",
     "AccountKey=${azurerm_storage_account.checkpoints.primary_access_key};",
-    "BlobEndpoint=http://${var.data_plane_host}:${split(":", var.floci_metadata_host)[1]}/${azurerm_storage_account.checkpoints.name};",
-  ]) : azurerm_storage_account.checkpoints.primary_blob_connection_string
+    "BlobEndpoint=${local.checkpoint_store_endpoint};",
+  ]) : null
 
   sql_host = local.is_emulator ? "${var.data_plane_host}:${var.sql_port}" : "${azurerm_mssql_server.this.fully_qualified_domain_name}:1433"
 
@@ -370,6 +391,14 @@ output "checkpoint_store_connection_string" {
   sensitive = true
 }
 
+output "checkpoint_store_endpoint" {
+  value = local.checkpoint_store_endpoint
+}
+
+output "checkpoint_store_account_name" {
+  value = azurerm_storage_account.checkpoints.name
+}
+
 output "checkpoint_store_container" {
   value = azurerm_storage_container.checkpoints.name
 }
@@ -379,10 +408,10 @@ output "sql_jdbc_url" {
 }
 
 output "sql_username" {
-  value = azurerm_mssql_server.this.administrator_login
+  value = local.is_emulator ? azurerm_mssql_server.this.administrator_login : null
 }
 
 output "sql_password" {
-  value     = random_password.sql_admin.result
+  value     = local.is_emulator ? random_password.sql_admin.result : null
   sensitive = true
 }

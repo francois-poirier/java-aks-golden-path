@@ -1,9 +1,7 @@
 package demo;
 import com.azure.messaging.eventhubs.*;
-import jakarta.annotation.PreDestroy;
 import java.util.List;
 import org.slf4j.*;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.http.HttpStatus;
@@ -12,7 +10,9 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Sample service for the golden path smoke test. It has no telemetry code on purpose.
+ * Sample service for the golden path smoke test. It has no telemetry code on purpose,
+ * and no credentials: Spring Cloud Azure builds the Event Hubs producer from
+ * configuration (connection string locally, Workload Identity on AKS).
  * Fault injection for SLO drills (make slo-drill): ?fail=http answers 500,
  * ?fail=event sends an event the consumer fails to process.
  */
@@ -22,13 +22,10 @@ public class App {
   private static final Logger log = LoggerFactory.getLogger(App.class);
   private final JdbcTemplate jdbc;
   private final EventHubProducerClient producer;
-  public App(JdbcTemplate jdbc, @Value("${spring.cloud.azure.eventhubs.connection-string}") String cs,
-             @Value("${spring.cloud.azure.eventhubs.event-hub-name}") String hub) { this.jdbc = jdbc;
-    this.producer = new EventHubClientBuilder().connectionString(cs, hub).buildProducerClient();
+  public App(JdbcTemplate jdbc, EventHubProducerClient producer) {
+    this.jdbc = jdbc;
+    this.producer = producer;
   }
-
-  @PreDestroy
-  void close() { producer.close(); }
 
   @GetMapping("/order")
   public String order(@RequestParam(required = false) String fail) {

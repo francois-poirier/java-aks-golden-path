@@ -7,6 +7,8 @@ whole flow as a single trace. Every service gets a RED dashboard, four SLOs and 
 from its team. Everything runs locally: Azure is emulated by
 [Floci-AZ](https://floci.io/floci-az/) and Kubernetes by minikube.
 
+Full report of what was built, configured and tested: [Spanish](docs/informe-poc.es.md) · [French](docs/rapport-poc.fr.md).
+
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
 - [Run the PoC step by step](#run-the-poc-step-by-step)
@@ -78,7 +80,7 @@ sequenceDiagram
 | Component | Path | Owner |
 |---|---|---|
 | Local Azure emulator | `infra/floci/` | platform |
-| Data infrastructure (Terraform) | `infra/terraform/` | platform |
+| Data infrastructure and Workload Identity (Terraform) | `infra/terraform/` | platform |
 | Base service chart | `charts/java-service/` | platform |
 | Observability stack and dashboards | `platform/observability/` | platform |
 | Service values | `charts/java-service/examples/*.yaml` | service team |
@@ -155,8 +157,10 @@ terraform -chdir=infra/terraform init
 terraform -chdir=infra/terraform apply
 ```
 
-Expected: `Apply complete! Resources: 9 added`. `docker ps` now shows three containers:
+Expected: `Apply complete! Resources: 16 added`. `docker ps` now shows three containers:
 the emulator, SQL Server (`floci-az-sql-...`) and the broker (`floci-az-artemis-...`).
+The apply also records one managed identity per service, with its federated credential and roles
+(see [Workload Identity](#workload-identity-aks)); locally the pods still use Secrets.
 
 ### 4. Install the observability stack
 
@@ -170,8 +174,8 @@ Wait until every pod is `Running` and ready.
 ### 5. Build the sample apps inside the cluster
 
 ```bash
-minikube -p golden-path image build -t localhost/orders-service:0.2.0 examples/orders-service
-minikube -p golden-path image build -t localhost/shipping-service:0.2.0 examples/shipping-service
+minikube -p golden-path image build -t localhost/orders-service:0.3.0 examples/orders-service
+minikube -p golden-path image build -t localhost/shipping-service:0.3.0 examples/shipping-service
 ```
 
 ### 6. Create the Secrets and deploy the services
@@ -334,13 +338,16 @@ A team only provides the image (`image.repository`, `image.tag`) and `owner.team
 Minimum requirements in the application:
 
 - `spring-boot-starter-actuator` (probes at `/actuator/health/{liveness,readiness}`).
-- The driver `com.microsoft.sqlserver:mssql-jdbc` and `spring-cloud-azure-starter-eventhubs`
-  (or the `azure-messaging-eventhubs` SDK); configuration arrives through environment variables.
+- The driver `com.microsoft.sqlserver:mssql-jdbc` and `spring-cloud-azure-starter-eventhubs`.
+  **Let Spring Cloud Azure build the clients** (inject `EventHubProducerClient`, or for consumers declare
+  an `EventHubsRecordMessageListener` and an `EventHubsErrorHandler` and start the `EventProcessorClient`):
+  never call `connectionString(...)` yourself. The same jar then runs with Secrets locally and with
+  Workload Identity on AKS; configuration arrives through environment variables.
 - **Do not** add another OTel or Micrometer OTLP exporter: it would duplicate metrics.
 - Event Hubs consumers use `EventProcessorClient` with a Blob checkpoint store
   (`azure.eventHubs.checkpointStore.enabled=true`) and their **own consumer group**, never `$Default`.
   The agent continues the producer's trace in the `process` span: no tracing code is needed.
-- In `processEvent`, **catch every exception**: one that escapes makes the SDK close the partition (in the
+- In the event listener, **catch every exception**: one that escapes makes the SDK close the partition (in the
   emulator it then stayed stuck). To count the failed event in the `events-availability` SLO, mark the
   span, the only telemetry line the golden path asks for (dependency `io.opentelemetry:opentelemetry-api`,
   implemented by the agent):
@@ -355,13 +362,54 @@ Minimum requirements in the application:
   }
   ```
 
+## Workload Identity (AKS)
+
+Locally the pods read credentials from Secrets, because Floci-AZ has no Entra ID token exchange.
+On AKS there is **no secret at all**: each service has a user-assigned managed identity, Entra ID trusts
+the tokens of its Kubernetes ServiceAccount, and the identity only gets the roles it uses.
+
+| Service | Event Hubs (scope: the event hub) | Blob (scope: checkpoint container) | Azure SQL (its database) |
+|---|---|---|---|
+| `orders-service` | Azure Event Hubs Data Sender | none | `db_datareader`, `db_datawriter` |
+| `shipping-service` | Azure Event Hubs Data Receiver | Storage Blob Data Contributor | none |
+
+With `target = "azure"`, Terraform also turns every key off: no SAS on Event Hubs, no account key on the
+storage account, Entra ID only on SQL (whoever runs Terraform is the SQL admin). No connection string or
+password is output.
+
+```bash
+# The cluster needs --enable-oidc-issuer --enable-workload-identity.
+export ARM_SUBSCRIPTION_ID=<subscription>          # and az login
+ISSUER=$(az aks show -g <rg> -n <cluster> --query oidcIssuerProfile.issuerUrl -o tsv)
+terraform -chdir=infra/terraform apply -var target=azure -var oidc_issuer_url="$ISSUER" \
+  -var sql_deployer_ip="$(curl -s https://ifconfig.me)"   # to create the database users (go-sqlcmd)
+
+# Per service: the chart values for Workload Identity (client ID, namespace, account, JDBC URL).
+terraform -chdir=infra/terraform output -json helm_values | jq '."orders-service"' > orders-azure.json
+helm upgrade --install orders-service charts/java-service -n orders \
+  -f charts/java-service/examples/orders-service-local.yaml -f orders-azure.json --set environment=azure
+```
+
+The chart then creates the ServiceAccount `<release>-java-service` with the identity's client ID and labels
+the pod `azure.workload.identity/use: "true"`. The AKS webhook injects `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID` and a token, which Spring Cloud Azure and the SQL driver (`authentication=ActiveDirectoryDefault`)
+pick up. `values.schema.json` rejects the mode if a client ID, namespace, account or Entra JDBC URL is missing.
+
+**What is tested.** Locally: the apply against Floci-AZ (identities, federated credentials and roles are
+recorded, not enforced), the chart in both modes (`scripts/test-chart.sh`, including rendering the real
+`helm_values`), and `terraform test`, which plans `target=azure` with a mocked provider (subjects, roles
+and scopes, no keys, SID of the SQL users) and is checked by mutation. **Not tested:** a real AKS cluster,
+the token exchange and the SQL users (`CREATE USER ... WITH SID`). Expect a first run on Azure to need fixes.
+
 ## Guardrails (values.schema.json)
 
 - `owner.team`, `image.repository`, and `image.tag` are required; `latest` is rejected.
 - The OTel agent version is pinned to an exact semver — changing it is a production change.
 - `env` cannot override `JAVA_TOOL_OPTIONS`, any `OTEL_*` variable, the `K8S_*_NAME` pod identity,
-  the datasource credentials or the Event Hubs and checkpoint store wiring. Agent settings go in `observability.extraAgentOptions`.
-- Credentials come only from Secrets; `limits.memory` is required (the JVM sizes its heap from it).
+  the datasource credentials, the Event Hubs and checkpoint store wiring, `SPRING_CLOUD_AZURE_CREDENTIAL_*` or the
+  Workload Identity variables (`AZURE_CLIENT_ID`...). Agent settings go in `observability.extraAgentOptions`.
+- Credentials come only from Secrets or Workload Identity; `limits.memory` is required (the JVM sizes its heap from it).
+- Workload Identity requires a GUID client ID and every connection value (see above).
 - Kill switch: `observability.enabled=false`.
 
 ## Known Floci-AZ limitations
@@ -389,14 +437,15 @@ Minimum requirements in the application:
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:
 
 - **Helm chart:** `./scripts/test-chart.sh` (lint, manifest validation, agent injection and guardrail tests).
-- **Terraform:** `fmt -check`, `init -lockfile=readonly` and `validate`.
+- **Terraform:** `fmt -check`, `init -lockfile=readonly`, `validate` and `terraform test` (`target=azure` with a mocked provider).
 - **SLO rules:** generated rules up to date with `generate.py`, `promtool check rules` and the promtool unit tests.
 
 CI does not start Floci-AZ or a cluster; use `./scripts/smoke-test.sh` locally for the end-to-end check.
 
 ## Scope of this PoC
 
-- Only the local emulator is tested. For real Azure, the `provider "azurerm"` block must be changed and `target=azure` validated.
+- Only the local emulator is tested end to end. `target=azure` is validated with a mocked provider, not
+  against a subscription; it also expects an existing AKS cluster (the cluster itself is not in Terraform).
 - Observability settings (single replicas, `admin/admin`, 100% sampling) are for local use only.
 
 ## License

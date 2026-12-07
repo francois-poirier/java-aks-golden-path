@@ -54,20 +54,28 @@
       "propertyNames": {
         "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
         "not": {
-          "pattern": "^(JAVA_TOOL_OPTIONS|K8S_(NAMESPACE|POD|NODE)_NAME|OTEL_.*|SPRING_DATASOURCE_(URL|USERNAME|PASSWORD)|SPRING_CLOUD_AZURE_EVENTHUBS_(CONNECTIONSTRING|EVENTHUBNAME|CONSUMER_CONSUMERGROUP|PROCESSOR_CHECKPOINTSTORE_(CONNECTIONSTRING|CONTAINERNAME)))$"
+          "pattern": "^(JAVA_TOOL_OPTIONS|K8S_(NAMESPACE|POD|NODE)_NAME|OTEL_.*|SPRING_DATASOURCE_(URL|USERNAME|PASSWORD)|SPRING_CLOUD_AZURE_EVENTHUBS_(CONNECTIONSTRING|NAMESPACE|EVENTHUBNAME|CONSUMER_CONSUMERGROUP|PROCESSOR_(CONSUMERGROUP|CHECKPOINTSTORE_(CONNECTIONSTRING|ACCOUNTNAME|ENDPOINT|CONTAINERNAME)))|SPRING_CLOUD_AZURE_CREDENTIAL_.*|AZURE_(CLIENT_ID|TENANT_ID|FEDERATED_TOKEN_FILE|AUTHORITY_HOST))$"
         }
       },
       "additionalProperties": { "type": "string" },
-      "description": "Platform-managed variables (JAVA_TOOL_OPTIONS, K8S_*_NAME, every OTEL_*, the datasource credentials and the Event Hubs wiring) cannot be overridden here: use jvm.extraOptions, observability.* or azure.*."
+      "description": "Platform-managed variables (JAVA_TOOL_OPTIONS, K8S_*_NAME, every OTEL_*, the datasource credentials, the Event Hubs wiring and the Azure identity) cannot be overridden here: use jvm.extraOptions, observability.* or azure.*."
     },
     "azure": {
       "type": "object",
       "properties": {
+        "workloadIdentity": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "clientId": { "type": "string" }
+          }
+        },
         "sql": {
           "type": "object",
           "properties": {
             "enabled": { "type": "boolean" },
-            "existingSecret": { "type": "string" }
+            "existingSecret": { "type": "string" },
+            "url": { "type": "string" }
           }
         },
         "eventHubs": {
@@ -75,6 +83,7 @@
           "properties": {
             "enabled": { "type": "boolean" },
             "existingSecret": { "type": "string" },
+            "namespace": { "type": "string" },
             "eventHubName": { "type": "string", "minLength": 1 },
             "consumerGroup": { "type": "string", "minLength": 1 },
             "checkpointStore": {
@@ -82,10 +91,62 @@
               "properties": {
                 "enabled": { "type": "boolean" },
                 "existingSecret": { "type": "string" },
+                "accountName": { "type": "string" },
                 "containerName": {
                   "type": "string",
                   "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$",
                   "description": "Blob container name (3-63 lowercase letters, digits and dashes)."
+                }
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "required": ["workloadIdentity"],
+        "properties": { "workloadIdentity": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } }
+      },
+      "then": {
+        "description": "Workload Identity: no Secret, so every connection detail must be a value (terraform output -json helm_values).",
+        "properties": {
+          "workloadIdentity": {
+            "required": ["clientId"],
+            "properties": {
+              "clientId": {
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "description": "Client ID (GUID) of the service's user-assigned managed identity."
+              }
+            }
+          },
+          "sql": {
+            "if": { "properties": { "enabled": { "const": true } } },
+            "then": {
+              "required": ["url"],
+              "properties": {
+                "url": {
+                  "pattern": "^jdbc:sqlserver://.*;authentication=ActiveDirectoryDefault",
+                  "description": "JDBC URL with authentication=ActiveDirectoryDefault (Entra ID token, no password)."
+                }
+              }
+            }
+          },
+          "eventHubs": {
+            "if": { "properties": { "enabled": { "const": true } } },
+            "then": {
+              "required": ["namespace"],
+              "properties": {
+                "namespace": {
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9-]{4,48}[a-zA-Z0-9]$",
+                  "description": "Event Hubs namespace name, without .servicebus.windows.net."
+                },
+                "checkpointStore": {
+                  "if": { "properties": { "enabled": { "const": true } } },
+                  "then": {
+                    "required": ["accountName"],
+                    "properties": {
+                      "accountName": { "pattern": "^[a-z0-9]{3,24}$", "description": "Storage account name." }
+                    }
+                  }
                 }
               }
             }

@@ -76,8 +76,9 @@ app: ## 5-6. Build the sample apps, create their Secrets and deploy them
 smoke: ## 7. End-to-end check (both apps, Tempo, Prometheus, Loki)
 	./scripts/smoke-test.sh
 
-test: ## Static tests (what CI runs): chart, SLO rules
+test: ## Static tests (what CI runs): chart, Terraform, SLO rules
 	./scripts/test-chart.sh
+	$(TF) test
 	python3 platform/observability/slo/generate.py --check
 	docker run --rm -v "$(CURDIR)/platform/observability/slo:/slo:Z" --entrypoint promtool \
 	  prom/prometheus:v3.16.0 test rules /slo/rules.test.yaml

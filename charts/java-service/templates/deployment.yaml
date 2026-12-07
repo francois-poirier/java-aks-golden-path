@@ -16,6 +16,10 @@ spec:
     metadata:
       labels:
         {{- include "java-service.labels" . | nindent 8 }}
+        {{- if .Values.azure.workloadIdentity.enabled }}
+        # AKS webhook: injects AZURE_CLIENT_ID, AZURE_TENANT_ID and a projected token.
+        azure.workload.identity/use: "true"
+        {{- end }}
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -25,6 +29,11 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
+      {{- if .Values.azure.workloadIdentity.enabled }}
+      serviceAccountName: {{ $fullName }}
+      {{- end }}
+      # The Kubernetes API token is not needed. Workload Identity mounts its own
+      # token, for Entra ID only (audience api://AzureADTokenExchange).
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -100,9 +109,15 @@ spec:
               value: "*"
             {{- end }}
 
+            {{- $wi := .Values.azure.workloadIdentity.enabled }}
             {{- if .Values.azure.sql.enabled }}
             {{- $sqlSecret := default (printf "%s-sql" .Release.Name) .Values.azure.sql.existingSecret }}
             # --- Azure SQL (Spring Boot DataSource) ---
+            {{- if $wi }}
+            # Entra ID token of the managed identity, no password (ActiveDirectoryDefault).
+            - name: SPRING_DATASOURCE_URL
+              value: {{ .Values.azure.sql.url | quote }}
+            {{- else }}
             - name: SPRING_DATASOURCE_URL
               valueFrom: { secretKeyRef: { name: {{ $sqlSecret }}, key: url } }
             - name: SPRING_DATASOURCE_USERNAME
@@ -110,21 +125,40 @@ spec:
             - name: SPRING_DATASOURCE_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $sqlSecret }}, key: password } }
             {{- end }}
+            {{- end }}
 
             {{- if .Values.azure.eventHubs.enabled }}
             {{- $ehSecret := default (printf "%s-eventhubs" .Release.Name) .Values.azure.eventHubs.existingSecret }}
-            # --- Event Hubs (Spring Cloud Azure; relaxed binding: no dashes) ---
+            # --- Event Hubs (Spring Cloud Azure builds the clients; relaxed binding: no dashes) ---
+            {{- if $wi }}
+            - name: SPRING_CLOUD_AZURE_EVENTHUBS_NAMESPACE
+              value: {{ .Values.azure.eventHubs.namespace | quote }}
+            {{- else }}
             - name: SPRING_CLOUD_AZURE_EVENTHUBS_CONNECTIONSTRING
               valueFrom: { secretKeyRef: { name: {{ $ehSecret }}, key: connection-string } }
+            {{- end }}
             - name: SPRING_CLOUD_AZURE_EVENTHUBS_EVENTHUBNAME
               value: {{ .Values.azure.eventHubs.eventHubName | quote }}
             - name: SPRING_CLOUD_AZURE_EVENTHUBS_CONSUMER_CONSUMERGROUP
               value: {{ .Values.azure.eventHubs.consumerGroup | quote }}
             {{- with .Values.azure.eventHubs.checkpointStore }}
             {{- if .enabled }}
-            # --- Checkpoint store (Blob) for EventProcessorClient ---
+            # --- EventProcessorClient: consumer group and checkpoint store (Blob) ---
+            - name: SPRING_CLOUD_AZURE_EVENTHUBS_PROCESSOR_CONSUMERGROUP
+              value: {{ $.Values.azure.eventHubs.consumerGroup | quote }}
+            {{- $cpSecret := default (printf "%s-checkpoints" $.Release.Name) .existingSecret }}
+            {{- if $wi }}
+            - name: SPRING_CLOUD_AZURE_EVENTHUBS_PROCESSOR_CHECKPOINTSTORE_ACCOUNTNAME
+              value: {{ .accountName | quote }}
+            {{- else }}
+            - name: SPRING_CLOUD_AZURE_EVENTHUBS_PROCESSOR_CHECKPOINTSTORE_ACCOUNTNAME
+              valueFrom: { secretKeyRef: { name: {{ $cpSecret }}, key: account-name } }
+            # Otherwise Spring Cloud Azure derives https://<account>.blob.core.windows.net.
+            - name: SPRING_CLOUD_AZURE_EVENTHUBS_PROCESSOR_CHECKPOINTSTORE_ENDPOINT
+              valueFrom: { secretKeyRef: { name: {{ $cpSecret }}, key: endpoint } }
             - name: SPRING_CLOUD_AZURE_EVENTHUBS_PROCESSOR_CHECKPOINTSTORE_CONNECTIONSTRING
-              valueFrom: { secretKeyRef: { name: {{ default (printf "%s-checkpoints" $.Release.Name) .existingSecret }}, key: connection-string } }
+              valueFrom: { secretKeyRef: { name: {{ $cpSecret }}, key: connection-string } }
+            {{- end }}
             - name: SPRING_CLOUD_AZURE_EVENTHUBS_PROCESSOR_CHECKPOINTSTORE_CONTAINERNAME
               value: {{ .containerName | quote }}
             {{- end }}

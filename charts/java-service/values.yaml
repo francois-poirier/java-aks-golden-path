@@ -61,26 +61,40 @@ probes:
 env: {}
 
 # -----------------------------------------------------------------------------
-# Azure dependencies: credentials ALWAYS come from existing Secrets,
-# never from plain-text values (see infra/terraform/create-k8s-secrets.sh).
+# Azure dependencies. Two ways to authenticate, never plain-text credentials:
+#   - Secrets (default, local emulator): existing Kubernetes Secrets
+#     (see infra/terraform/create-k8s-secrets.sh).
+#   - Workload Identity (AKS): no secret at all. The pod gets Entra ID tokens for
+#     the service's managed identity; the values come from Terraform
+#     (terraform output -json helm_values).
 # -----------------------------------------------------------------------------
 azure:
+  workloadIdentity:
+    enabled: false
+    # Client ID of the service's user-assigned managed identity. REQUIRED when enabled.
+    clientId: ""
   sql:
     enabled: true
-    # Secret with keys: url, username, password. Default: <release>-sql
+    # Secrets: Secret with keys url, username, password. Default: <release>-sql
     existingSecret: ""
+    # Workload Identity: JDBC URL with authentication=ActiveDirectoryDefault.
+    url: ""
   eventHubs:
     enabled: true
-    # Secret with key: connection-string. Default: <release>-eventhubs
+    # Secrets: Secret with key connection-string. Default: <release>-eventhubs
     existingSecret: ""
+    # Workload Identity: namespace name (without .servicebus.windows.net).
+    namespace: ""
     eventHubName: orders
     consumerGroup: "$Default"
     # Consumers only (EventProcessorClient): Blob container for partition
     # ownership and checkpoints.
     checkpointStore:
       enabled: false
-      # Secret with key: connection-string. Default: <release>-checkpoints
+      # Secrets: Secret with keys connection-string, account-name, endpoint. Default: <release>-checkpoints
       existingSecret: ""
+      # Workload Identity: storage account name.
+      accountName: ""
       containerName: eventhub-checkpoints
 
 # -----------------------------------------------------------------------------

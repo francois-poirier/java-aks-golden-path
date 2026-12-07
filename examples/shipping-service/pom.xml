@@ -32,8 +32,10 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
         <dependency>
-            <groupId>com.azure</groupId>
-            <artifactId>azure-messaging-eventhubs</artifactId>
+            <!-- Builds the EventProcessorClient from configuration: connection string
+                 locally, Workload Identity on AKS (no code change between them). -->
+            <groupId>com.azure.spring</groupId>
+            <artifactId>spring-cloud-azure-starter-eventhubs</artifactId>
         </dependency>
         <dependency>
             <groupId>com.azure</groupId>

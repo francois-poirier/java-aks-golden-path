@@ -8,9 +8,16 @@ OpenTelemetry Java Agent {{ .Values.observability.agent.tag }} enabled -> {{ .Va
 {{- else }}
 WARNING: observability.enabled=false -> this service emits NO telemetry.
 {{- end }}
+{{- if .Values.azure.workloadIdentity.enabled }}
+Workload Identity: ServiceAccount {{ include "java-service.fullname" . }} -> managed identity {{ .Values.azure.workloadIdentity.clientId }}. No Secret is used.
+{{- else }}
 {{- if .Values.azure.sql.enabled }}
 Requires the Secret {{ default (printf "%s-sql" .Release.Name) .Values.azure.sql.existingSecret }} (url, username, password).
 {{- end }}
 {{- if .Values.azure.eventHubs.enabled }}
 Requires the Secret {{ default (printf "%s-eventhubs" .Release.Name) .Values.azure.eventHubs.existingSecret }} (connection-string).
+{{- if .Values.azure.eventHubs.checkpointStore.enabled }}
+Requires the Secret {{ default (printf "%s-checkpoints" .Release.Name) .Values.azure.eventHubs.checkpointStore.existingSecret }} (connection-string, account-name, endpoint).
+{{- end }}
+{{- end }}
 {{- end }}

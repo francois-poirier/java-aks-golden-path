@@ -14,7 +14,12 @@ helm lint "$CHART" -f "$VALUES" --strict
 helm lint "$CHART" -f "$CONSUMER_VALUES" --strict
 
 render() { helm template orders-service "$CHART" -f "$VALUES" "$@"; }
-render_consumer() { helm template shipping-service "$CHART" -f "$CONSUMER_VALUES"; }
+# shellcheck disable=SC2120 # called with arguments through "$svc" below
+render_consumer() { helm template shipping-service "$CHART" -f "$CONSUMER_VALUES" "$@"; }
+# Workload Identity mode, with what `terraform output -json helm_values` gives.
+WI=(--set azure.workloadIdentity.enabled=true --set azure.workloadIdentity.clientId=aabbccdd-eeff-1122-3344-556677889900
+  --set 'azure.sql.url=jdbc:sqlserver://sql-x.database.windows.net:1433;databaseName=orders_service;encrypt=true;authentication=ActiveDirectoryDefault;'
+  --set azure.eventHubs.namespace=evhns-orders-abcde --set azure.eventHubs.checkpointStore.accountName=stordersabcde)
 
 # Both modes must render valid Kubernetes manifests.
 for enabled in true false; do
@@ -30,6 +35,14 @@ if render_consumer | docker run --rm -i "$KUBECONFORM" -strict -summary -; then
 else
   fail "manifests valid (consumer)"
 fi
+
+for svc in render render_consumer; do
+  if $svc "${WI[@]}" | docker run --rm -i "$KUBECONFORM" -strict -summary -; then
+    pass "manifests valid (Workload Identity, $svc)"
+  else
+    fail "manifests valid (Workload Identity, $svc)"
+  fi
+done
 
 agent='-javaagent:/otel-agent/opentelemetry-javaagent.jar'
 out=$(render)
@@ -51,6 +64,27 @@ if ! grep -q SPRING_DATASOURCE <<<"$out" && grep -q "name: shipping-service-chec
   pass "consumer: checkpoint store and own consumer group, no SQL"
 else
   fail "consumer: checkpoint store and own consumer group, no SQL"
+fi
+
+# Workload Identity: the ServiceAccount Terraform trusts, the webhook label, no Secret.
+for svc in render render_consumer; do
+  out=$($svc "${WI[@]}")
+  release=$(grep -m1 -oE 'app.kubernetes.io/instance: [a-z-]+' <<<"$out" | cut -d' ' -f2)
+  if grep -q "kind: ServiceAccount" <<<"$out" \
+    && grep -q "serviceAccountName: $release-java-service" <<<"$out" \
+    && grep -q 'azure.workload.identity/client-id: "aabbccdd-eeff-1122-3344-556677889900"' <<<"$out" \
+    && grep -q 'azure.workload.identity/use: "true"' <<<"$out" \
+    && ! grep -q secretKeyRef <<<"$out"; then
+    pass "Workload Identity ($release): ServiceAccount $release-java-service, no secretKeyRef"
+  else
+    fail "Workload Identity ($release): ServiceAccount $release-java-service, no secretKeyRef"
+  fi
+done
+out=$(render)
+if ! grep -qE "kind: ServiceAccount|serviceAccountName|azure.workload.identity" <<<"$out"; then
+  pass "secrets mode: no ServiceAccount, no Workload Identity label"
+else
+  fail "secrets mode: no ServiceAccount, no Workload Identity label"
 fi
 
 # Guardrails: each of these must be rejected by values.schema.json.
@@ -76,6 +110,14 @@ reject "checkpoint store override" --set env.$checkpoint=x
 reject "invalid checkpoint container name" --set azure.eventHubs.checkpointStore.containerName=Bad_Name
 reject "floating agent version" --set observability.agent.tag=latest
 reject "missing memory limit" --set resources.limits.memory=null
+reject "Workload Identity without client ID" "${WI[@]}" --set azure.workloadIdentity.clientId=
+reject "Workload Identity with a non-GUID client ID" "${WI[@]}" --set azure.workloadIdentity.clientId=orders
+reject "Workload Identity with a password JDBC URL" "${WI[@]}" --set 'azure.sql.url=jdbc:sqlserver://x:1433;user=sa;password=x'
+reject "Workload Identity without Event Hubs namespace" "${WI[@]}" --set azure.eventHubs.namespace=
+reject "Workload Identity with a namespace FQDN" "${WI[@]}" --set azure.eventHubs.namespace=evhns-x.servicebus.windows.net
+reject "Workload Identity override (AZURE_CLIENT_ID)" --set env.AZURE_CLIENT_ID=x
+reject "credential override" --set env.SPRING_CLOUD_AZURE_CREDENTIAL_CLIENTSECRET=x
+reject "Event Hubs namespace override" --set env.SPRING_CLOUD_AZURE_EVENTHUBS_NAMESPACE=x
 
 # ...while ordinary team settings must still be accepted.
 if render --set-string env.SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE=5,env.LOG_LEVEL=debug >/dev/null; then
