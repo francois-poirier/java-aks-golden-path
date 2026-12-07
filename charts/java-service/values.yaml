@@ -75,6 +75,13 @@ azure:
     existingSecret: ""
     eventHubName: orders
     consumerGroup: "$Default"
+    # Consumers only (EventProcessorClient): Blob container for partition
+    # ownership and checkpoints.
+    checkpointStore:
+      enabled: false
+      # Secret with key: connection-string. Default: <release>-checkpoints
+      existingSecret: ""
+      containerName: eventhub-checkpoints
 
 # -----------------------------------------------------------------------------
 # Observability: OpenTelemetry Java Agent (code-free auto-instrumentation)

@@ -107,9 +107,9 @@ variable "eventhub_partitions" {
 }
 
 variable "consumer_group" {
-  description = "Service consumer group (in Floci-AZ use '$Default' unless configured in the emulator)."
+  description = "Consumer group of the Event Hubs consumer (shipping-service). In Floci-AZ it must be listed in FLOCI_AZ_SERVICES_EVENT_HUB_CONSUMER_GROUPS."
   type        = string
-  default     = "$Default"
+  default     = "shipping"
 }
 
 locals {
@@ -134,7 +134,14 @@ locals {
 # ----------------------------------------------------------------------------
 
 provider "azurerm" {
-  features {}
+  features {
+    storage {
+      # Floci-AZ serves Blob on its own port, but the provider would call
+      # <account>.blob/queue.core.windows.net (real Azure) to read data-plane
+      # properties. ARM only, locally.
+      data_plane_available = !local.is_emulator
+    }
+  }
 
   # Against Floci-AZ. For real Azure, remove these lines and authenticate with
   # OIDC/Managed Identity from the pipeline (never with secrets in the repo).
@@ -229,6 +236,30 @@ resource "azurerm_eventhub_namespace_authorization_rule" "app" {
 }
 
 # ----------------------------------------------------------------------------
+# Checkpoint store for Event Hubs consumers (Blob Storage)
+# EventProcessorClient keeps partition ownership and offsets here, so a
+# restarted or scaled-out consumer resumes where it left off.
+# ----------------------------------------------------------------------------
+
+resource "azurerm_storage_account" "checkpoints" {
+  # 3-24 lowercase letters and digits, globally unique.
+  name                            = substr("st${replace(var.service_name, "-", "")}${local.suffix}", 0, 24)
+  resource_group_name             = azurerm_resource_group.this.name
+  location                        = azurerm_resource_group.this.location
+  account_tier                    = "Standard"
+  account_replication_type        = "LRS"
+  min_tls_version                 = "TLS1_2"
+  allow_nested_items_to_be_public = false
+  tags                            = local.tags
+}
+
+resource "azurerm_storage_container" "checkpoints" {
+  name                  = "eventhub-checkpoints"
+  storage_account_id    = azurerm_storage_account.checkpoints.id
+  container_access_type = "private"
+}
+
+# ----------------------------------------------------------------------------
 # Azure SQL
 # ----------------------------------------------------------------------------
 
@@ -297,6 +328,14 @@ locals {
     "UseDevelopmentEmulator=true;",
   ]) : azurerm_eventhub_namespace_authorization_rule.app[0].primary_connection_string
 
+  # Floci-AZ serves Blob path-style on its single port (plain HTTP inside the cluster).
+  checkpoint_store_connection_string = local.is_emulator ? join("", [
+    "DefaultEndpointsProtocol=http;",
+    "AccountName=${azurerm_storage_account.checkpoints.name};",
+    "AccountKey=${azurerm_storage_account.checkpoints.primary_access_key};",
+    "BlobEndpoint=http://${var.data_plane_host}:${split(":", var.floci_metadata_host)[1]}/${azurerm_storage_account.checkpoints.name};",
+  ]) : azurerm_storage_account.checkpoints.primary_blob_connection_string
+
   sql_host = local.is_emulator ? "${var.data_plane_host}:${var.sql_port}" : "${azurerm_mssql_server.this.fully_qualified_domain_name}:1433"
 
   # trustServerCertificate only locally: the emulator SQL uses a self-signed cert.
@@ -324,6 +363,15 @@ output "eventhub_consumer_group" {
 output "eventhub_connection_string" {
   value     = local.eventhub_connection_string
   sensitive = true
+}
+
+output "checkpoint_store_connection_string" {
+  value     = local.checkpoint_store_connection_string
+  sensitive = true
+}
+
+output "checkpoint_store_container" {
+  value = azurerm_storage_container.checkpoints.name
 }
 
 output "sql_jdbc_url" {

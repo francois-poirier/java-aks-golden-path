@@ -120,6 +120,15 @@ spec:
               value: {{ .Values.azure.eventHubs.eventHubName | quote }}
             - name: SPRING_CLOUD_AZURE_EVENTHUBS_CONSUMER_CONSUMERGROUP
               value: {{ .Values.azure.eventHubs.consumerGroup | quote }}
+            {{- with .Values.azure.eventHubs.checkpointStore }}
+            {{- if .enabled }}
+            # --- Checkpoint store (Blob) for EventProcessorClient ---
+            - name: SPRING_CLOUD_AZURE_EVENTHUBS_PROCESSOR_CHECKPOINTSTORE_CONNECTIONSTRING
+              valueFrom: { secretKeyRef: { name: {{ default (printf "%s-checkpoints" $.Release.Name) .existingSecret }}, key: connection-string } }
+            - name: SPRING_CLOUD_AZURE_EVENTHUBS_PROCESSOR_CHECKPOINTSTORE_CONTAINERNAME
+              value: {{ .containerName | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
 
             {{- range $name, $value := .Values.env }}

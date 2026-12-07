@@ -1,0 +1,16 @@
+# Event Hubs consumer: same chart, a different values file.
+# helm upgrade --install shipping-service charts/java-service -n shipping \
+#   -f charts/java-service/examples/shipping-service-local.yaml
+owner:
+  team: shipping
+image:
+  repository: localhost/shipping-service   # minikube -p golden-path image build -t localhost/shipping-service:0.1.0 examples/shipping-service
+  tag: "0.1.0"
+environment: local
+azure:
+  sql:
+    enabled: false        # least privilege: this service gets no database credentials
+  eventHubs:
+    consumerGroup: shipping   # one consumer group per consumer service
+    checkpointStore:
+      enabled: true

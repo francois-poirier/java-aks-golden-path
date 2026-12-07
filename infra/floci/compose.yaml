@@ -18,6 +18,10 @@ services:
       FLOCI_AZ_TLS_ENABLED: "true"
       # Event Hubs: <name>:<partitions>. The $Default consumer group is always created.
       FLOCI_AZ_SERVICES_EVENT_HUB_ENTITIES: "orders:4"
+      # Extra consumer groups (comma-separated), one per consumer service. Keep them
+      # lowercase: the SDK's EventProcessorClient lowercases the group name and the
+      # emulator, unlike Azure, is case-sensitive (so "$Default" never receives).
+      FLOCI_AZ_SERVICES_EVENT_HUB_CONSUMER_GROUPS: "shipping"
       # Azure SQL: real data plane (SQL Server in a container).
       FLOCI_AZ_SERVICES_SQL_PROVIDER: "managed"
       FLOCI_AZ_SERVICES_SQL_ACCEPT_EULA: "Y"

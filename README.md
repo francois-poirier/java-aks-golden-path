@@ -1,7 +1,9 @@
 # Golden Path · Java (Spring Boot) microservices on AKS
 
 A proof of concept of a paved path for Spring Boot services that use **Azure SQL** and **Event Hubs**,
-with observability **without code changes**. Everything runs locally: Azure is emulated by
+with observability **without code changes**. Two sample services share one Helm chart: `orders-service`
+handles an HTTP request, queries SQL and publishes an event; `shipping-service` consumes it. Tempo shows the
+whole flow as a single trace. Everything runs locally: Azure is emulated by
 [Floci-AZ](https://floci.io/floci-az/) and Kubernetes by minikube.
 
 - [Architecture](#architecture)
@@ -15,7 +17,7 @@ with observability **without code changes**. Everything runs locally: Azure is e
 ```mermaid
 flowchart LR
   subgraph host["Your machine (Docker)"]
-    floci["Floci-AZ :4577<br/>Azure management API"]
+    floci["Floci-AZ :4577<br/>Azure management API + Blob"]
     sql[("SQL Server :1433")]
     eh[["Event Hubs broker :5672"]]
     floci -- starts --> sql
@@ -25,6 +27,9 @@ flowchart LR
   subgraph k8s["minikube (profile golden-path)"]
     subgraph orders["namespace: orders"]
       app["orders-service<br/>Spring Boot + OTel agent"]
+    end
+    subgraph shipping["namespace: shipping"]
+      cons["shipping-service<br/>Spring Boot + OTel agent"]
     end
     subgraph obs["namespace: observability"]
       col["OpenTelemetry Collector"]
@@ -37,8 +42,10 @@ flowchart LR
 
   tf["Terraform"] -- provisions --> floci
   app -- JDBC --> sql
-  app -- AMQP --> eh
-  app -- OTLP :4318 --> col
+  app -- AMQP send --> eh
+  eh -- AMQP receive<br/>group shipping --> cons
+  cons -- checkpoints --> floci
+  app & cons -- OTLP :4318 --> col
   col -- traces --> tempo
   col -- metrics --> prom
   col -- logs --> loki
@@ -72,7 +79,7 @@ sequenceDiagram
 | Base service chart | `charts/java-service/` | platform |
 | Observability stack | `platform/observability/` | platform |
 | Service values | `charts/java-service/examples/*.yaml` | service team |
-| Sample app (no telemetry code) | `examples/orders-service/` | example |
+| Sample apps (no telemetry code) | `examples/orders-service/` (producer), `examples/shipping-service/` (consumer) | example |
 
 ## Quick start
 
@@ -95,7 +102,7 @@ flowchart TD
   s1["1. Start cluster"] --> s2["2. Start Azure emulator<br/>and trust its CA"]
   s2 --> s3["3. terraform apply"]
   s3 --> s4["4. Install observability"]
-  s4 --> s5["5. Build the sample app"]
+  s4 --> s5["5. Build the sample apps"]
   s5 --> s6["6. Create Secrets and deploy"]
   s6 --> s7["7. Smoke test"]
 ```
@@ -136,14 +143,14 @@ export SSL_CERT_FILE=$PWD/.floci/ca-bundle.pem
 
 Terraform requires TLS. Repeat the `export` in every new terminal where you run Terraform.
 
-### 3. Create Azure SQL and Event Hubs
+### 3. Create Azure SQL, Event Hubs and the checkpoint store
 
 ```bash
 terraform -chdir=infra/terraform init
 terraform -chdir=infra/terraform apply
 ```
 
-Expected: `Apply complete! Resources: 7 added`. `docker ps` now shows three containers:
+Expected: `Apply complete! Resources: 9 added`. `docker ps` now shows three containers:
 the emulator, SQL Server (`floci-az-sql-...`) and the broker (`floci-az-artemis-...`).
 
 ### 4. Install the observability stack
@@ -155,18 +162,25 @@ kubectl -n observability get pods
 
 Wait until every pod is `Running` and ready.
 
-### 5. Build the sample app inside the cluster
+### 5. Build the sample apps inside the cluster
 
 ```bash
 minikube -p golden-path image build -t localhost/orders-service:0.1.1 examples/orders-service
+minikube -p golden-path image build -t localhost/shipping-service:0.1.0 examples/shipping-service
 ```
 
-### 6. Create the Secrets and deploy the service
+### 6. Create the Secrets and deploy the services
+
+Each service gets only the Secrets it uses: the consumer has no database credentials.
 
 ```bash
-./infra/terraform/create-k8s-secrets.sh orders-service orders
+./infra/terraform/create-k8s-secrets.sh orders-service orders sql,eventhubs
 helm upgrade --install orders-service charts/java-service -n orders \
   -f charts/java-service/examples/orders-service-local.yaml
+
+./infra/terraform/create-k8s-secrets.sh shipping-service shipping eventhubs,checkpoints
+helm upgrade --install shipping-service charts/java-service -n shipping \
+  -f charts/java-service/examples/shipping-service-local.yaml
 ```
 
 ### 7. Verify end to end
@@ -182,6 +196,8 @@ PASS  app: SQL query + Event Hubs send
 PASS  Tempo: trace from this run
 PASS  Prometheus: HTTP server metrics
 PASS  Loki: application log from this run
+PASS  Loki: shipping-service consumed the event
+PASS  Tempo: one trace orders-service -> Event Hubs -> shipping-service
 ```
 
 ## Explore the telemetry
@@ -209,8 +225,9 @@ In **Explore**, pick a data source and run:
 | Data source | Query | What you see |
 |---|---|---|
 | Tempo (TraceQL) | `{resource.service.name="orders-service"}` | HTTP request with its SQL and Event Hubs spans |
+| Tempo (TraceQL) | `{name="GET /order"} >> {resource.service.name="shipping-service"}` | The same trace continued in the consumer (`process orders`, `checkpoint orders`) |
 | Prometheus | `rate(http_server_request_duration_seconds_count{job="orders/orders-service"}[5m])` | Request rate |
-| Loki | `{service_name="orders-service"}` | Application logs |
+| Loki | `{service_name=~"orders-service\|shipping-service"}` | Application logs of both services |
 
 ## Clean up
 
@@ -234,12 +251,14 @@ The emulator keeps its resources in memory. If you restart it, clean up and star
 | `Login failed for user 'sqladmin'` | The SQL container was recreated. Run `terraform -chdir=infra/terraform apply -replace='terraform_data.floci_sql_bootstrap[0]'`. |
 | Pod stuck in `CreateContainerConfigError` | The Secrets are missing. Run step 6. |
 | `ImagePullBackOff` | The image is not in the cluster. Run step 5. |
+| `shipping-service` logs no `order shipped` | Its consumer group must be lowercase and listed in `FLOCI_AZ_SERVICES_EVENT_HUB_CONSUMER_GROUPS` (see limitations). |
 | Collector logs `connection refused` just after install | Tempo is still starting; the collector retries. |
 
 Useful commands:
 
 ```bash
 kubectl -n orders logs deploy/orders-service-java-service -c app
+kubectl -n shipping logs deploy/shipping-service-java-service -c app
 kubectl -n observability logs deploy/otel-collector
 docker logs floci-az
 ```
@@ -253,13 +272,16 @@ Minimum requirements in the application:
 - The driver `com.microsoft.sqlserver:mssql-jdbc` and `spring-cloud-azure-starter-eventhubs`
   (or the `azure-messaging-eventhubs` SDK); configuration arrives through environment variables.
 - **Do not** add another OTel or Micrometer OTLP exporter: it would duplicate metrics.
+- Event Hubs consumers use `EventProcessorClient` with a Blob checkpoint store
+  (`azure.eventHubs.checkpointStore.enabled=true`) and their **own consumer group**, never `$Default`.
+  The agent continues the producer's trace in the `process` span: no tracing code is needed.
 
 ## Guardrails (values.schema.json)
 
 - `owner.team`, `image.repository`, and `image.tag` are required; `latest` is rejected.
 - The OTel agent version is pinned to an exact semver — changing it is a production change.
 - `env` cannot override `JAVA_TOOL_OPTIONS`, any `OTEL_*` variable, the `K8S_*_NAME` pod identity,
-  the datasource credentials or the Event Hubs wiring. Agent settings go in `observability.extraAgentOptions`.
+  the datasource credentials or the Event Hubs and checkpoint store wiring. Agent settings go in `observability.extraAgentOptions`.
 - Credentials come only from Secrets; `limits.memory` is required (the JVM sizes its heap from it).
 - Kill switch: `observability.enabled=false`.
 
@@ -273,6 +295,12 @@ Minimum requirements in the application:
   `docker exec` (`terraform_data.floci_sql_bootstrap`). Re-run it with `-replace` if the SQL container is recreated.
 - The SQL firewall is metadata only, so that resource is skipped locally.
 - The emulator's SQL database does not persist across restarts of its container.
+- Consumer groups are case-sensitive in the emulator (not in Azure), and `EventProcessorClient` lowercases the
+  group name, so a processor on `$Default` never receives anything. Use lowercase groups and declare them in
+  `FLOCI_AZ_SERVICES_EVENT_HUB_CONSUMER_GROUPS` (`compose.yaml`).
+- Blob is served on the emulator port (`http://host.minikube.internal:4577/<account>`), not on
+  `<account>.blob.core.windows.net`. Locally the provider sets `features.storage.data_plane_available = false`,
+  otherwise it would call the real Azure endpoints.
 
 ## CI
 
@@ -286,7 +314,6 @@ CI does not start Floci-AZ or a cluster; use `./scripts/smoke-test.sh` locally f
 ## Scope of this PoC
 
 - Only the local emulator is tested. For real Azure, the `provider "azurerm"` block must be changed and `target=azure` validated.
-- The sample app sends events but does not consume them.
 - Observability settings (single replicas, `admin/admin`, 100% sampling) are for local use only.
 
 ## License

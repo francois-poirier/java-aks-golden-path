@@ -54,7 +54,7 @@
       "propertyNames": {
         "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
         "not": {
-          "pattern": "^(JAVA_TOOL_OPTIONS|K8S_(NAMESPACE|POD|NODE)_NAME|OTEL_.*|SPRING_DATASOURCE_(URL|USERNAME|PASSWORD)|SPRING_CLOUD_AZURE_EVENTHUBS_(CONNECTIONSTRING|EVENTHUBNAME|CONSUMER_CONSUMERGROUP))$"
+          "pattern": "^(JAVA_TOOL_OPTIONS|K8S_(NAMESPACE|POD|NODE)_NAME|OTEL_.*|SPRING_DATASOURCE_(URL|USERNAME|PASSWORD)|SPRING_CLOUD_AZURE_EVENTHUBS_(CONNECTIONSTRING|EVENTHUBNAME|CONSUMER_CONSUMERGROUP|PROCESSOR_CHECKPOINTSTORE_(CONNECTIONSTRING|CONTAINERNAME)))$"
         }
       },
       "additionalProperties": { "type": "string" },
@@ -76,7 +76,19 @@
             "enabled": { "type": "boolean" },
             "existingSecret": { "type": "string" },
             "eventHubName": { "type": "string", "minLength": 1 },
-            "consumerGroup": { "type": "string", "minLength": 1 }
+            "consumerGroup": { "type": "string", "minLength": 1 },
+            "checkpointStore": {
+              "type": "object",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "existingSecret": { "type": "string" },
+                "containerName": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$",
+                  "description": "Blob container name (3-63 lowercase letters, digits and dashes)."
+                }
+              }
+            }
           }
         }
       }

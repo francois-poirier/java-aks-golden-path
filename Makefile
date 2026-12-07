@@ -11,14 +11,12 @@ SHELL := bash
 PROFILE ?= golden-path
 CPUS    ?= 6
 MEMORY  ?= 8g
-RELEASE ?= orders-service
-NS      ?= orders
 
-APP_DIR     := examples/orders-service
-VALUES      := charts/java-service/examples/orders-service-local.yaml
-# The image comes from the values file, so the tag lives in one place only.
-IMAGE_REPO  := $(shell sed -n 's/^  repository: *\([^ #]*\).*/\1/p' $(VALUES))
-IMAGE_TAG   := $(shell sed -n 's/^  tag: *"\{0,1\}\([^" #]*\)"\{0,1\}.*/\1/p' $(VALUES))
+# Sample services: <release>:<namespace>:<secrets>. The producer comes first.
+# Each one gets only the Secrets it uses (see infra/terraform/create-k8s-secrets.sh).
+SERVICES := orders-service:orders:sql,eventhubs \
+            shipping-service:shipping:eventhubs,checkpoints
+
 COMPOSE     := docker compose -f infra/floci/compose.yaml
 TF          := terraform -chdir=infra/terraform
 # Terraform needs the Floci-AZ CA (see infra/floci/trust-ca.sh).
@@ -50,7 +48,7 @@ cluster: ## 1. Start the minikube cluster
 	  minikube start -p $(PROFILE) --cpus $(CPUS) --memory $(MEMORY); \
 	fi
 
-azure: ## 2-3. Start Floci-AZ, trust its CA and create Azure SQL + Event Hubs
+azure: ## 2-3. Start Floci-AZ, trust its CA and create Azure SQL, Event Hubs and Blob
 	$(COMPOSE) up -d
 	./infra/floci/trust-ca.sh
 	SSL_CERT_FILE=$(CA_BUNDLE) $(TF) init -input=false
@@ -62,13 +60,21 @@ observability: ## 4. Install the observability stack and wait until it is ready
 	kubectl -n observability rollout status statefulset --timeout=600s
 	kubectl -n observability wait --for=condition=Ready pod --all --timeout=600s
 
-app: ## 5-6. Build the sample app, create its Secrets and deploy it
-	minikube -p $(PROFILE) image build -t $(IMAGE_REPO):$(IMAGE_TAG) $(APP_DIR)
-	./infra/terraform/create-k8s-secrets.sh $(RELEASE) $(NS)
-	helm upgrade --install $(RELEASE) charts/java-service -n $(NS) -f $(VALUES)
+app: ## 5-6. Build the sample apps, create their Secrets and deploy them
+	@# The image comes from each values file, so the tag lives in one place only.
+	@for svc in $(SERVICES); do \
+	  IFS=: read -r release ns secrets <<<"$$svc"; \
+	  values=charts/java-service/examples/$$release-local.yaml; \
+	  repo=$$(sed -n 's/^  repository: *\([^ #]*\).*/\1/p' $$values); \
+	  tag=$$(sed -n 's/^  tag: *"\{0,1\}\([^" #]*\)"\{0,1\}.*/\1/p' $$values); \
+	  echo "==> $$release ($$repo:$$tag) in namespace $$ns"; \
+	  minikube -p $(PROFILE) image build -t $$repo:$$tag examples/$$release; \
+	  ./infra/terraform/create-k8s-secrets.sh $$release $$ns $$secrets; \
+	  helm upgrade --install $$release charts/java-service -n $$ns -f $$values; \
+	done
 
-smoke: ## 7. End-to-end check (app, Tempo, Prometheus, Loki)
-	./scripts/smoke-test.sh $(RELEASE) $(NS)
+smoke: ## 7. End-to-end check (both apps, Tempo, Prometheus, Loki)
+	./scripts/smoke-test.sh
 
 test: ## Static chart tests (what CI runs)
 	./scripts/test-chart.sh

@@ -4,14 +4,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 CHART=charts/java-service
 VALUES=$CHART/examples/orders-service-local.yaml
+CONSUMER_VALUES=$CHART/examples/shipping-service-local.yaml
 KUBECONFORM=ghcr.io/yannh/kubeconform:v0.6.7
 failed=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; failed=1; }
 
 helm lint "$CHART" -f "$VALUES" --strict
+helm lint "$CHART" -f "$CONSUMER_VALUES" --strict
 
 render() { helm template orders-service "$CHART" -f "$VALUES" "$@"; }
+render_consumer() { helm template shipping-service "$CHART" -f "$CONSUMER_VALUES" "$@"; }
 
 # Both modes must render valid Kubernetes manifests.
 for enabled in true false; do
@@ -22,11 +25,33 @@ for enabled in true false; do
   fi
 done
 
+if render_consumer | docker run --rm -i "$KUBECONFORM" -strict -summary -; then
+  pass "manifests valid (consumer)"
+else
+  fail "manifests valid (consumer)"
+fi
+
 agent='-javaagent:/otel-agent/opentelemetry-javaagent.jar'
 out=$(render)
 grep -q -- "$agent" <<<"$out" && pass "agent injected by default" || fail "agent injected by default"
 out=$(render --set observability.enabled=false)
 grep -q -- "$agent" <<<"$out" && fail "kill switch removes the agent" || pass "kill switch removes the agent"
+
+# The producer gets SQL and no checkpoint store; the consumer the opposite.
+checkpoint=SPRING_CLOUD_AZURE_EVENTHUBS_PROCESSOR_CHECKPOINTSTORE_CONNECTIONSTRING
+out=$(render)
+if grep -q SPRING_DATASOURCE_PASSWORD <<<"$out" && ! grep -q "$checkpoint" <<<"$out"; then
+  pass "producer: SQL wired, no checkpoint store"
+else
+  fail "producer: SQL wired, no checkpoint store"
+fi
+out=$(render_consumer)
+if ! grep -q SPRING_DATASOURCE <<<"$out" && grep -q "name: shipping-service-checkpoints" <<<"$out" \
+  && grep -A1 CONSUMER_CONSUMERGROUP <<<"$out" | grep -q '"shipping"'; then
+  pass "consumer: checkpoint store and own consumer group, no SQL"
+else
+  fail "consumer: checkpoint store and own consumer group, no SQL"
+fi
 
 # Guardrails: each of these must be rejected by values.schema.json.
 reject() {
@@ -47,6 +72,8 @@ reject "OTEL_* override (sampler)" --set env.OTEL_TRACES_SAMPLER=always_on
 reject "OTEL_* override (resource attributes)" --set env.OTEL_RESOURCE_ATTRIBUTES=x
 reject "datasource URL override" --set env.SPRING_DATASOURCE_URL=x
 reject "Event Hubs connection string override" --set env.SPRING_CLOUD_AZURE_EVENTHUBS_CONNECTIONSTRING=x
+reject "checkpoint store override" --set env.$checkpoint=x
+reject "invalid checkpoint container name" --set azure.eventHubs.checkpointStore.containerName=Bad_Name
 reject "floating agent version" --set observability.agent.tag=latest
 reject "missing memory limit" --set resources.limits.memory=null
 
