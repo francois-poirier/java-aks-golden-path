@@ -1,4 +1,4 @@
-# grafana/grafana with correlated datasources: traces <-> logs <-> metrics.
+# grafana-community/grafana with correlated datasources: traces <-> logs <-> metrics.
 adminPassword: admin   # LOCAL ONLY
 datasources:
   datasources.yaml:

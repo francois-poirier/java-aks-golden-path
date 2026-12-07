@@ -1,4 +1,4 @@
-# grafana/tempo (monolithic) with OTLP receiver.
+# grafana-community/tempo (monolithic, Tempo 3) with OTLP receiver.
 tempo:
   retention: 72h
   receivers:

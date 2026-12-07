@@ -43,7 +43,18 @@ reject() {
 reject "missing team" --set owner.team=
 reject "latest image tag" --set image.tag=latest
 reject "JAVA_TOOL_OPTIONS override" --set env.JAVA_TOOL_OPTIONS=x
+reject "OTEL_* override (sampler)" --set env.OTEL_TRACES_SAMPLER=always_on
+reject "OTEL_* override (resource attributes)" --set env.OTEL_RESOURCE_ATTRIBUTES=x
+reject "datasource URL override" --set env.SPRING_DATASOURCE_URL=x
+reject "Event Hubs connection string override" --set env.SPRING_CLOUD_AZURE_EVENTHUBS_CONNECTIONSTRING=x
 reject "floating agent version" --set observability.agent.tag=latest
 reject "missing memory limit" --set resources.limits.memory=null
+
+# ...while ordinary team settings must still be accepted.
+if render --set-string env.SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE=5,env.LOG_LEVEL=debug >/dev/null; then
+  pass "accepts team env variables"
+else
+  fail "accepts team env variables"
+fi
 
 exit $failed

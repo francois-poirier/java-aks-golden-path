@@ -241,7 +241,8 @@ Minimum requirements in the application:
 
 - `owner.team`, `image.repository`, and `image.tag` are required; `latest` is rejected.
 - The OTel agent version is pinned to an exact semver — changing it is a production change.
-- `env` cannot override `JAVA_TOOL_OPTIONS`, the platform's `OTEL_*` variables, or credentials.
+- `env` cannot override `JAVA_TOOL_OPTIONS`, any `OTEL_*` variable, the `K8S_*_NAME` pod identity,
+  the datasource credentials or the Event Hubs wiring. Agent settings go in `observability.extraAgentOptions`.
 - Credentials come only from Secrets; `limits.memory` is required (the JVM sizes its heap from it).
 - Kill switch: `observability.enabled=false`.
 

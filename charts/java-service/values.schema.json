@@ -52,18 +52,13 @@
     "env": {
       "type": "object",
       "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
         "not": {
-          "enum": [
-            "JAVA_TOOL_OPTIONS",
-            "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "OTEL_SERVICE_NAME",
-            "SPRING_DATASOURCE_PASSWORD",
-            "SPRING_CLOUD_AZURE_EVENTHUBS_CONNECTIONSTRING"
-          ]
+          "pattern": "^(JAVA_TOOL_OPTIONS|K8S_(NAMESPACE|POD|NODE)_NAME|OTEL_.*|SPRING_DATASOURCE_(URL|USERNAME|PASSWORD)|SPRING_CLOUD_AZURE_EVENTHUBS_(CONNECTIONSTRING|EVENTHUBNAME|CONSUMER_CONSUMERGROUP))$"
         }
       },
       "additionalProperties": { "type": "string" },
-      "description": "Platform-managed variables cannot be overridden here (use jvm.extraOptions / observability.*)."
+      "description": "Platform-managed variables (JAVA_TOOL_OPTIONS, K8S_*_NAME, every OTEL_*, the datasource credentials and the Event Hubs wiring) cannot be overridden here: use jvm.extraOptions, observability.* or azure.*."
     },
     "azure": {
       "type": "object",

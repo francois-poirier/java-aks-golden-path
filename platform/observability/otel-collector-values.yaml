@@ -34,13 +34,13 @@ config:
     batch: {}
 
   exporters:
-    otlp/tempo:
+    otlp_grpc/tempo:
       endpoint: tempo.observability.svc.cluster.local:4317
       tls: { insecure: true }
-    otlphttp/prometheus:
+    otlp_http/prometheus:
       endpoint: http://prometheus-server.observability.svc.cluster.local/api/v1/otlp
       tls: { insecure: true }
-    otlphttp/loki:
+    otlp_http/loki:
       endpoint: http://loki.observability.svc.cluster.local:3100/otlp
       tls: { insecure: true }
 
@@ -48,13 +48,13 @@ config:
     pipelines:
       traces:
         receivers: [otlp]
-        processors: [memory_limiter, k8sattributes, batch]
-        exporters: [otlp/tempo]
+        processors: [memory_limiter, k8s_attributes, batch]
+        exporters: [otlp_grpc/tempo]
       metrics:
         receivers: [otlp]
-        processors: [memory_limiter, k8sattributes, batch]
-        exporters: [otlphttp/prometheus]
+        processors: [memory_limiter, k8s_attributes, batch]
+        exporters: [otlp_http/prometheus]
       logs:
         receivers: [otlp]
-        processors: [memory_limiter, k8sattributes, batch]
-        exporters: [otlphttp/loki]
+        processors: [memory_limiter, k8s_attributes, batch]
+        exporters: [otlp_http/loki]
