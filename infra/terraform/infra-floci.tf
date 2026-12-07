@@ -1,13 +1,13 @@
 ###############################################################################
-# Golden Path · Infra de datos para microservicios Java (Spring Boot)
-#   - Azure Event Hubs  (namespace + regla SAS de mínimo privilegio)
-#   - Azure SQL         (logical server + base de datos)
+# Golden Path · Data infrastructure for Java (Spring Boot) microservices
+#   - Azure Event Hubs  (namespace + least-privilege SAS rule)
+#   - Azure SQL         (logical server + database)
 #
-# Objetivo por defecto: Floci-AZ en https://localhost:4577 (emulador local).
-# El MISMO código sirve para Azure real cambiando `target = "azure"`: los
-# recursos que el emulador no soporta se activan solo en ese caso.
+# Default target: Floci-AZ at https://localhost:4577 (local emulator).
+# `target = "azure"` enables the resources the emulator does not support.
+# Real Azure also needs a different provider block (untested).
 #
-# Requisitos (local):
+# Requirements (local):
 #   1. docker compose -f infra/floci/compose.yaml up -d
 #   2. ./infra/floci/trust-ca.sh && export SSL_CERT_FILE=$PWD/.floci/ca-bundle.pem
 #   3. terraform -chdir=infra/terraform init && terraform -chdir=infra/terraform apply
@@ -29,63 +29,63 @@ terraform {
 }
 
 # ----------------------------------------------------------------------------
-# Variables (con validación: fallar pronto es más barato que fallar en runtime)
+# Variables (with validation: failing early is cheaper than failing at runtime)
 # ----------------------------------------------------------------------------
 
 variable "target" {
-  description = "Dónde se aprovisiona: 'floci' (emulador local) o 'azure' (suscripción real)."
+  description = "Where to provision: 'floci' (local emulator) or 'azure' (real subscription)."
   type        = string
   default     = "floci"
 
   validation {
     condition     = contains(["floci", "azure"], var.target)
-    error_message = "target debe ser 'floci' o 'azure'."
+    error_message = "target must be 'floci' or 'azure'."
   }
 }
 
 variable "floci_metadata_host" {
-  description = "host:puerto de Floci-AZ (sin esquema; el provider usa HTTPS)."
+  description = "Floci-AZ host:port (no scheme; the provider uses HTTPS)."
   type        = string
   default     = "localhost:4577"
 }
 
 variable "data_plane_host" {
-  description = "Host con el que los PODS alcanzan los planos de datos del emulador. En minikube: host.minikube.internal."
+  description = "Host the PODS use to reach the emulator data planes. On minikube: host.minikube.internal."
   type        = string
   default     = "host.minikube.internal"
 }
 
 variable "floci_eventhub_namespace" {
-  description = "Namespace de Event Hubs en Floci-AZ (el de por defecto del emulador)."
+  description = "Event Hubs namespace in Floci-AZ (the emulator default)."
   type        = string
   default     = "emulatorNs1"
 }
 
 variable "eventhub_amqp_port" {
-  description = "Puerto AMQP del namespace en Floci-AZ (ver GET .../namespaces/{ns}/connection si es dinámico)."
+  description = "AMQP port of the Floci-AZ namespace (see GET .../namespaces/{ns}/connection if dynamic)."
   type        = number
   default     = 5672
 }
 
 variable "sql_port" {
-  description = "Puerto TDS publicado por Floci-AZ (FLOCI_AZ_SERVICES_SQL_DEFAULT_PORT)."
+  description = "TDS port published by Floci-AZ (FLOCI_AZ_SERVICES_SQL_DEFAULT_PORT)."
   type        = number
   default     = 1433
 }
 
 variable "service_name" {
-  description = "Nombre lógico del microservicio dueño de estos recursos."
+  description = "Logical name of the microservice that owns these resources."
   type        = string
   default     = "orders-service"
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{2,30}$", var.service_name))
-    error_message = "service_name: minúsculas, dígitos y guiones, 3-31 caracteres."
+    error_message = "service_name: lowercase, digits and dashes, 3-31 characters."
   }
 }
 
 variable "team" {
-  description = "Equipo propietario (obligatorio: toda pieza del golden path tiene dueño)."
+  description = "Owning team (required: every piece of the golden path has an owner)."
   type        = string
   default     = "platform"
 }
@@ -96,7 +96,7 @@ variable "location" {
 }
 
 variable "eventhub_name" {
-  description = "Event hub que usa el servicio. En Floci-AZ debe existir en FLOCI_AZ_SERVICES_EVENT_HUB_ENTITIES."
+  description = "Event hub used by the service. In Floci-AZ it must exist in FLOCI_AZ_SERVICES_EVENT_HUB_ENTITIES."
   type        = string
   default     = "orders"
 }
@@ -107,7 +107,7 @@ variable "eventhub_partitions" {
 }
 
 variable "consumer_group" {
-  description = "Consumer group del servicio (en Floci-AZ usa '$Default' salvo que lo configures en el emulador)."
+  description = "Service consumer group (in Floci-AZ use '$Default' unless configured in the emulator)."
   type        = string
   default     = "$Default"
 }
@@ -115,7 +115,7 @@ variable "consumer_group" {
 locals {
   is_emulator = var.target == "floci"
 
-  # Nombres globales en Azure: sufijo aleatorio para evitar colisiones.
+  # Names are global in Azure: random suffix to avoid collisions.
   suffix = random_string.suffix.result
   prefix = "${var.service_name}-${local.suffix}"
 
@@ -129,15 +129,15 @@ locals {
 }
 
 # ----------------------------------------------------------------------------
-# Provider: apuntado a Floci-AZ como "cloud custom" vía metadata_host.
-# Credenciales: las del dev app que Floci-AZ siembra por defecto (no son secretos).
+# Provider: pointed at Floci-AZ as a "custom cloud" through metadata_host.
+# Credentials: the dev app Floci-AZ seeds by default (not secrets).
 # ----------------------------------------------------------------------------
 
 provider "azurerm" {
   features {}
 
-  # Contra Floci-AZ. Para Azure real, quita estas líneas y autentica con
-  # OIDC/Managed Identity desde el pipeline (nunca con secretos en el repo).
+  # Against Floci-AZ. For real Azure, remove these lines and authenticate with
+  # OIDC/Managed Identity from the pipeline (never with secrets in the repo).
   environment     = "stack"
   metadata_host   = var.floci_metadata_host
   use_cli         = false
@@ -153,7 +153,7 @@ resource "random_string" "suffix" {
   special = false
 }
 
-# Cumple la política de complejidad de SQL Server (si no: 400 PasswordNotComplex).
+# Meets the SQL Server complexity policy (otherwise: 400 PasswordNotComplex).
 resource "random_password" "sql_admin" {
   length           = 24
   min_upper        = 2
@@ -173,8 +173,8 @@ resource "azurerm_resource_group" "this" {
 # Event Hubs
 # ----------------------------------------------------------------------------
 
-# Floci-AZ no sirve Microsoft.EventHub por ARM (404): el namespace se crea con la
-# API propia del emulador, que arranca un broker AMQP (puerto 5672). Requiere curl.
+# Floci-AZ does not serve Microsoft.EventHub through ARM (404): the namespace is created
+# with the emulator's own API, which starts an AMQP broker (port 5672). Requires curl.
 resource "terraform_data" "floci_eventhub_namespace" {
   count = local.is_emulator ? 1 : 0
 
@@ -197,7 +197,7 @@ resource "azurerm_eventhub_namespace" "this" {
   tags                = local.tags
 }
 
-# Floci-AZ: los event hubs NO existen en ARM (404) -> se crean en compose.yaml.
+# Floci-AZ: event hubs do NOT exist in ARM (404) -> they are created in compose.yaml.
 resource "azurerm_eventhub" "this" {
   count = local.is_emulator ? 0 : 1
 
@@ -216,7 +216,7 @@ resource "azurerm_eventhub_consumer_group" "this" {
   resource_group_name = azurerm_resource_group.this.name
 }
 
-# Mínimo privilegio: el servicio NO usa RootManageSharedAccessKey.
+# Least privilege: the service does NOT use RootManageSharedAccessKey.
 resource "azurerm_eventhub_namespace_authorization_rule" "app" {
   count = local.is_emulator ? 0 : 1
 
@@ -250,9 +250,9 @@ resource "azurerm_mssql_database" "app" {
   tags      = local.tags
 }
 
-# Floci-AZ solo registra el servidor y la BD en ARM: en el SQL Server real únicamente
-# existe "sa" (con la contraseña del admin). Se crean la BD y el login a mano.
-# Requiere docker. Si el contenedor SQL se recrea:
+# Floci-AZ only records the server and database in ARM: the real SQL Server only has
+# "sa" (with the admin password). The database and login are created by hand.
+# Requires docker. If the SQL container is recreated:
 #   terraform apply -replace='terraform_data.floci_sql_bootstrap[0]'
 resource "terraform_data" "floci_sql_bootstrap" {
   count = local.is_emulator ? 1 : 0
@@ -273,8 +273,8 @@ resource "terraform_data" "floci_sql_bootstrap" {
   }
 }
 
-# En Floci-AZ las reglas de firewall son solo metadatos (no filtran) y el
-# recurso Terraform no está listado como soportado -> solo en Azure real.
+# In Floci-AZ firewall rules are metadata only (no filtering) and the Terraform
+# resource is not listed as supported -> real Azure only.
 resource "azurerm_mssql_firewall_rule" "allow_azure_services" {
   count = local.is_emulator ? 0 : 1
 
@@ -285,11 +285,11 @@ resource "azurerm_mssql_firewall_rule" "allow_azure_services" {
 }
 
 # ----------------------------------------------------------------------------
-# Outputs: exactamente lo que consume el chart de Helm (Secret de Kubernetes)
+# Outputs: exactly what the Helm chart consumes (Kubernetes Secret)
 # ----------------------------------------------------------------------------
 
 locals {
-  # El emulador no comprueba las claves; "devkey" no es un secreto.
+  # The emulator does not check keys; "devkey" is not a secret.
   eventhub_connection_string = local.is_emulator ? join("", [
     "Endpoint=sb://${var.data_plane_host}:${var.eventhub_amqp_port};",
     "SharedAccessKeyName=RootManageSharedAccessKey;",
@@ -299,7 +299,7 @@ locals {
 
   sql_host = local.is_emulator ? "${var.data_plane_host}:${var.sql_port}" : "${azurerm_mssql_server.this.fully_qualified_domain_name}:1433"
 
-  # trustServerCertificate solo en local: el SQL del emulador usa cert autofirmado.
+  # trustServerCertificate only locally: the emulator SQL uses a self-signed cert.
   jdbc_url = join("", [
     "jdbc:sqlserver://${local.sql_host};",
     "databaseName=${azurerm_mssql_database.app.name};",

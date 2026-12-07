@@ -12,7 +12,7 @@
 {{- end -}}
 {{- end -}}
 
-{{/* Nombre del servicio en OTel (service.name) y en Grafana. */}}
+{{/* Service name in OTel (service.name) and Grafana. */}}
 {{- define "java-service.serviceName" -}}
 {{- default .Release.Name .Values.serviceName | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
@@ -32,8 +32,8 @@ team: {{ .Values.owner.team }}
 {{- end -}}
 
 {{/*
-JAVA_TOOL_OPTIONS: la JVM lo lee al arrancar, así que el agente se carga
-aunque el ENTRYPOINT de la imagen del equipo sea "java -jar app.jar".
+JAVA_TOOL_OPTIONS: the JVM reads it at startup, so the agent is loaded
+even if the team's image ENTRYPOINT is just "java -jar app.jar".
 */}}
 {{- define "java-service.javaToolOptions" -}}
 {{- $opts := list (printf "-XX:MaxRAMPercentage=%v" .Values.jvm.maxRamPercentage) -}}

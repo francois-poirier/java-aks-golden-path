@@ -11,7 +11,7 @@
         "team": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]{1,40}$",
-          "description": "Equipo propietario (minúsculas y guiones)."
+          "description": "Owning team (lowercase and dashes)."
         }
       }
     },
@@ -24,7 +24,7 @@
           "type": "string",
           "minLength": 1,
           "not": { "enum": ["latest"] },
-          "description": "Tag inmutable. 'latest' está prohibido."
+          "description": "Immutable tag. 'latest' is forbidden."
         },
         "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
       }
@@ -63,7 +63,7 @@
         }
       },
       "additionalProperties": { "type": "string" },
-      "description": "Variables gestionadas por la plataforma no se pueden sobrescribir aquí (usa jvm.extraOptions / observability.*)."
+      "description": "Platform-managed variables cannot be overridden here (use jvm.extraOptions / observability.*)."
     },
     "azure": {
       "type": "object",
@@ -99,7 +99,7 @@
             "tag": {
               "type": "string",
               "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
-              "description": "Versión exacta del agente (semver), nunca 'latest'."
+              "description": "Exact agent version (semver), never 'latest'."
             },
             "jarPathInImage": { "type": "string", "pattern": "^/.+\\.jar$" }
           }

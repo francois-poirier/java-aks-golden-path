@@ -1,5 +1,5 @@
-# grafana/grafana con datasources correlacionados: traza <-> logs <-> métricas.
-adminPassword: admin   # SOLO local
+# grafana/grafana with correlated datasources: traces <-> logs <-> metrics.
+adminPassword: admin   # LOCAL ONLY
 datasources:
   datasources.yaml:
     apiVersion: 1
@@ -20,7 +20,7 @@ datasources:
         jsonData:
           derivedFields:
             - name: TraceID
-              matcherType: label            # trace_id llega como structured metadata vía OTLP
+              matcherType: label            # trace_id arrives as structured metadata via OTLP
               matcherRegex: trace_id
               datasourceUid: tempo
               url: "$${__value.raw}"

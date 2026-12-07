@@ -270,3 +270,7 @@ CI does not start Floci-AZ or a cluster; use `./scripts/smoke-test.sh` locally f
 - Only the local emulator is tested. For real Azure, the `provider "azurerm"` block must be changed and `target=azure` validated.
 - The sample app sends events but does not consume them.
 - Observability settings (single replicas, `admin/admin`, 100% sampling) are for local use only.
+
+## License
+
+[MIT](LICENSE)

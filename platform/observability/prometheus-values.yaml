@@ -1,14 +1,14 @@
-# prometheus-community/prometheus, mínimo para local (32 GB RAM, sin extras).
+# prometheus-community/prometheus, minimal for local use (no extras).
 server:
   extraFlags:
     - web.enable-lifecycle
-    - web.enable-otlp-receiver     # recibe métricas OTLP del collector
-    - web.enable-remote-write-receiver   # métricas del metrics-generator de Tempo
+    - web.enable-otlp-receiver     # receives OTLP metrics from the collector
+    - web.enable-remote-write-receiver   # metrics from the Tempo metrics-generator
   persistentVolume:
     size: 8Gi
   retention: 7d
 
-# Prometheus 3: atributos de recurso OTel útiles como labels (cardinalidad acotada).
+# Prometheus 3: useful OTel resource attributes as labels (bounded cardinality).
 serverFiles:
   prometheus.yml:
     otlp:

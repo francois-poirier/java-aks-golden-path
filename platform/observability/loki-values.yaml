@@ -1,4 +1,4 @@
-# grafana/loki en modo SingleBinary con filesystem (solo para local).
+# grafana/loki in SingleBinary mode with filesystem storage (local only).
 deploymentMode: SingleBinary
 loki:
   auth_enabled: false
@@ -16,7 +16,7 @@ loki:
           prefix: index_
           period: 24h
   limits_config:
-    allow_structured_metadata: true   # necesario para la ingesta OTLP
+    allow_structured_metadata: true   # required for OTLP ingestion
     volume_enabled: true
   pattern_ingester:
     enabled: true

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Convierte los outputs de Terraform en los Secrets que espera el chart java-service.
+# Turns Terraform outputs into the Secrets expected by the java-service chart.
 #   ./infra/terraform/create-k8s-secrets.sh <release> [namespace]
-# Crea:  <release>-sql       (url, username, password)
+# Creates:  <release>-sql       (url, username, password)
 #        <release>-eventhubs (connection-string)
 set -euo pipefail
 
-RELEASE="${1:?uso: $0 <release> [namespace]}"
+RELEASE="${1:?usage: $0 <release> [namespace]}"
 NS="${2:-default}"
 TF="terraform -chdir=$(dirname "$0")"
 
@@ -21,4 +21,4 @@ kubectl -n "$NS" create secret generic "${RELEASE}-eventhubs" \
   --from-literal=connection-string="$($TF output -raw eventhub_connection_string)" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-echo "Secrets ${RELEASE}-sql y ${RELEASE}-eventhubs listos en el namespace $NS."
+echo "Secrets ${RELEASE}-sql and ${RELEASE}-eventhubs ready in namespace $NS."

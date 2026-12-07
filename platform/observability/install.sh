@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala el stack de observabilidad de la plataforma en el namespace "observability".
+# Installs the platform observability stack in the "observability" namespace.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 NS=observability

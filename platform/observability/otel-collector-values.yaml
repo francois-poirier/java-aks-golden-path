@@ -1,8 +1,8 @@
-# OpenTelemetry Collector de la plataforma (chart open-telemetry/opentelemetry-collector).
-# Punto ÚNICO de entrada OTLP para todos los servicios:
-#   trazas   -> Tempo       (OTLP gRPC)
-#   métricas -> Prometheus  (receptor OTLP nativo, --web.enable-otlp-receiver)
-#   logs     -> Loki        (endpoint OTLP nativo /otlp)
+# Platform OpenTelemetry Collector (chart open-telemetry/opentelemetry-collector).
+# SINGLE OTLP entry point for all services:
+#   traces  -> Tempo       (OTLP gRPC)
+#   metrics -> Prometheus  (native OTLP receiver, --web.enable-otlp-receiver)
+#   logs    -> Loki        (native OTLP endpoint /otlp)
 mode: deployment
 replicaCount: 1
 fullnameOverride: otel-collector
@@ -11,7 +11,7 @@ image:
   repository: otel/opentelemetry-collector-contrib
 
 presets:
-  # Enriquece con metadatos de K8s (deployment, namespace, labels) vía la API.
+  # Enrich with K8s metadata (deployment, namespace, labels) through the API.
   kubernetesAttributes:
     enabled: true
 

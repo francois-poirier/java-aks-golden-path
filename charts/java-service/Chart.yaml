@@ -1,9 +1,9 @@
 apiVersion: v2
 name: java-service
 description: >-
-  Golden Path para microservicios Spring Boot: despliegue seguro por defecto,
-  OpenTelemetry Java Agent inyectado sin tocar código (trazas -> Tempo,
-  métricas -> Prometheus, logs -> Loki) y conexión a Azure SQL / Event Hubs.
+  Golden Path for Spring Boot microservices: secure deployment by default,
+  OpenTelemetry Java Agent injected without code changes (traces -> Tempo,
+  metrics -> Prometheus, logs -> Loki) and Azure SQL / Event Hubs wiring.
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
