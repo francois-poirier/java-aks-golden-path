@@ -1,0 +1,4 @@
+examples/** linguist-vendored
+scripts/** linguist-vendored
+charts/** linguist-vendored
+platform/** linguist-vendored
