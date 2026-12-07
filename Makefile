@@ -23,7 +23,7 @@ TF          := terraform -chdir=infra/terraform
 CA_BUNDLE   := $(CURDIR)/.floci/ca-bundle.pem
 TOOLS       := docker minikube kubectl helm terraform curl
 
-.PHONY: help up down tools cluster azure observability app smoke test
+.PHONY: help up down tools cluster azure observability app smoke test slo-drill
 
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
@@ -76,8 +76,14 @@ app: ## 5-6. Build the sample apps, create their Secrets and deploy them
 smoke: ## 7. End-to-end check (both apps, Tempo, Prometheus, Loki)
 	./scripts/smoke-test.sh
 
-test: ## Static chart tests (what CI runs)
+test: ## Static tests (what CI runs): chart, SLO rules
 	./scripts/test-chart.sh
+	python3 platform/observability/slo/generate.py --check
+	docker run --rm -v "$(CURDIR)/platform/observability/slo:/slo:Z" --entrypoint promtool \
+	  prom/prometheus:v3.16.0 test rules /slo/rules.test.yaml
+
+slo-drill: ## Cause a real incident (MODE=http or event) and check that it pages
+	./scripts/slo-drill.sh $(or $(MODE),http)
 
 down: ## Delete the cluster, the emulator and the Terraform state
 	-minikube delete -p $(PROFILE)

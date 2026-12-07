@@ -4,6 +4,8 @@ import com.azure.messaging.eventhubs.EventProcessorClient;
 import com.azure.messaging.eventhubs.EventProcessorClientBuilder;
 import com.azure.messaging.eventhubs.checkpointstore.blob.BlobCheckpointStore;
 import com.azure.storage.blob.BlobContainerClientBuilder;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.StatusCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -12,8 +14,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 
 /**
- * Sample Event Hubs consumer for the golden path. Like orders-service, it has no
- * telemetry code: the OTel agent continues the producer's trace for each event.
+ * Sample Event Hubs consumer for the golden path. The OTel agent continues the
+ * producer's trace for each event; the only telemetry code is marking a failed event.
  */
 @SpringBootApplication
 public class App {
@@ -34,8 +36,22 @@ public class App {
         .consumerGroup(consumerGroup)
         .checkpointStore(new BlobCheckpointStore(checkpoints))
         .processEvent(ctx -> {
-          log.info("order shipped: {}", ctx.getEventData().getBodyAsString());
-          ctx.updateCheckpoint();
+          String body = ctx.getEventData().getBodyAsString();
+          try {
+            if (body.endsWith(" FAIL")) { // fault injection for SLO drills
+              throw new IllegalStateException("simulated processing failure: " + body);
+            }
+            log.info("order shipped: {}", body);
+          } catch (RuntimeException e) {
+            // Never let an exception escape processEvent: the SDK would stop this
+            // partition. Mark the SDK's "process" span instead, so the
+            // events-availability SLO counts the failure.
+            Span.current().setStatus(StatusCode.ERROR, e.getMessage());
+            Span.current().recordException(e);
+            log.error("order not shipped: {}", body, e);
+          } finally {
+            ctx.updateCheckpoint(); // a failed event is not redelivered forever
+          }
         })
         .processError(ctx -> log.warn("partition {}: {}",
             ctx.getPartitionContext().getPartitionId(), ctx.getThrowable().toString()))

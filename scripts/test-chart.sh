@@ -14,7 +14,7 @@ helm lint "$CHART" -f "$VALUES" --strict
 helm lint "$CHART" -f "$CONSUMER_VALUES" --strict
 
 render() { helm template orders-service "$CHART" -f "$VALUES" "$@"; }
-render_consumer() { helm template shipping-service "$CHART" -f "$CONSUMER_VALUES" "$@"; }
+render_consumer() { helm template shipping-service "$CHART" -f "$CONSUMER_VALUES"; }
 
 # Both modes must render valid Kubernetes manifests.
 for enabled in true false; do
@@ -47,7 +47,7 @@ else
 fi
 out=$(render_consumer)
 if ! grep -q SPRING_DATASOURCE <<<"$out" && grep -q "name: shipping-service-checkpoints" <<<"$out" \
-  && grep -A1 CONSUMER_CONSUMERGROUP <<<"$out" | grep -q '"shipping"'; then
+  && grep -q '"shipping"' <<<"$(grep -A1 CONSUMER_CONSUMERGROUP <<<"$out")"; then
   pass "consumer: checkpoint store and own consumer group, no SQL"
 else
   fail "consumer: checkpoint store and own consumer group, no SQL"

@@ -6,10 +6,16 @@ import org.slf4j.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
-/** Sample service for the golden path smoke test. It has no telemetry code on purpose. */
+/**
+ * Sample service for the golden path smoke test. It has no telemetry code on purpose.
+ * Fault injection for SLO drills (make slo-drill): ?fail=http answers 500,
+ * ?fail=event sends an event the consumer fails to process.
+ */
 @SpringBootApplication
 @RestController
 public class App {
@@ -25,9 +31,12 @@ public class App {
   void close() { producer.close(); }
 
   @GetMapping("/order")
-  public String order() {
+  public String order(@RequestParam(required = false) String fail) {
     String now = jdbc.queryForObject("SELECT CONVERT(varchar, SYSDATETIME())", String.class);
-    producer.send(List.of(new EventData("order " + now)));
+    if ("http".equals(fail)) {
+      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "simulated failure");
+    }
+    producer.send(List.of(new EventData("order " + now + ("event".equals(fail) ? " FAIL" : ""))));
     log.info("order processed at {}", now);
     return "ok " + now;
   }

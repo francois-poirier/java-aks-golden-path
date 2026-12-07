@@ -4,7 +4,10 @@ server:
     - web.enable-lifecycle
     - web.enable-otlp-receiver     # receives OTLP metrics from the collector
     - web.enable-remote-write-receiver   # metrics from the Tempo metrics-generator
-    - enable-feature=exemplar-storage   # trace_id exemplars: jump from a latency spike to its trace
+    - enable-feature=exemplar-storage,created-timestamp-zero-ingestion
+    # exemplar-storage: trace_id exemplars, to jump from a latency spike to its trace.
+    # created-timestamp-zero-ingestion: writes a 0 at each OTLP counter's start time,
+    # so rate() counts the first burst of a new series (a first 5xx, a restarted pod).
   persistentVolume:
     size: 8Gi
   retention: 7d
@@ -20,8 +23,26 @@ serverFiles:
         - k8s.namespace.name
         - k8s.deployment.name
 
+# Receives the SLO burn alerts (platform/observability/slo/). Routing by severity:
+# page = act now, ticket = fix this week. The receivers are empty on purpose:
+# wire PagerDuty/Opsgenie into "page" and Jira/Teams/Slack into "ticket".
 alertmanager:
-  enabled: false
+  enabled: true
+  persistence:
+    enabled: false   # local only: silences are lost on restart
+  config:
+    route:
+      receiver: ticket
+      group_by: [alertname, service, slo]
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 4h
+      routes:
+        - receiver: page
+          matchers: ['severity="page"']
+    receivers:
+      - name: page
+      - name: ticket
 prometheus-pushgateway:
   enabled: false
 prometheus-node-exporter:

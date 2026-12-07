@@ -4,6 +4,6 @@
 owner:
   team: orders
 image:
-  repository: localhost/orders-service   # minikube -p golden-path image build -t localhost/orders-service:0.1.1 examples/orders-service
-  tag: "0.1.1"
+  repository: localhost/orders-service   # minikube -p golden-path image build -t localhost/orders-service:0.2.0 examples/orders-service
+  tag: "0.2.0"
 environment: local

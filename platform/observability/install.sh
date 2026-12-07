@@ -20,11 +20,16 @@ helm repo add prometheus-community https://prometheus-community.github.io/helm-c
 helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
 helm repo update
 
-install() { # install <release> <chart> <version> <values file>
-  helm upgrade --install "$1" "$2" --version "$3" -n "$NS" --create-namespace -f "$DIR/$4"
+install() { # install <release> <chart> <version> <values file>...
+  local release=$1 chart=$2 version=$3
+  shift 3
+  local files=()
+  for f in "$@"; do files+=(-f "$DIR/$f"); done
+  helm upgrade --install "$release" "$chart" --version "$version" -n "$NS" --create-namespace "${files[@]}"
 }
 
-install prometheus     prometheus-community/prometheus        "$PROMETHEUS_CHART_VERSION"     prometheus-values.yaml
+# prometheus-slo-values.yaml is generated from slo/generate.py (SLO rules for every service).
+install prometheus     prometheus-community/prometheus        "$PROMETHEUS_CHART_VERSION"     prometheus-values.yaml prometheus-slo-values.yaml
 install loki           grafana/loki                           "$LOKI_CHART_VERSION"           loki-values.yaml
 install tempo          grafana-community/tempo                "$TEMPO_CHART_VERSION"          tempo-values.yaml
 # Dashboards as code: every JSON file in dashboards/ is provisioned in Grafana.

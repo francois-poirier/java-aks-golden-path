@@ -47,6 +47,19 @@ if [ -n "$CONSUMER" ]; then
     -d "start=$START" -d "end=$((START + 600))"
 fi
 
+# SLOs: the burn alerts are loaded, the SLIs are computed from this run's real series,
+# and Prometheus has an Alertmanager to send pages to.
+check "Prometheus: SLO burn alerts loaded" '"name":"SLOErrorBudgetBurnFast"' \
+  "http://prometheus-server.$O/api/v1/rules?type=alert"
+check "Prometheus: SLO http-availability computed for $SVC" '"value"' -G "http://prometheus-server.$O/api/v1/query" \
+  --data-urlencode "query=slo:sli_error:ratio_rate5m{service=\"$SVC\",slo=\"http-availability\"}"
+if [ -n "$CONSUMER" ]; then
+  check "Prometheus: SLO events-availability computed for $CONSUMER" '"value"' -G "http://prometheus-server.$O/api/v1/query" \
+    --data-urlencode "query=slo:sli_error:ratio_rate5m{service=\"$CONSUMER\",slo=\"events-availability\"}"
+fi
+check "Prometheus: Alertmanager connected" '"activeAlertmanagers":\[{"url":"http://[0-9.]*:9093' \
+  "http://prometheus-server.$O/api/v1/alertmanagers"
+
 # RED dashboard: provisioned from Git, and its service list (through Grafana) has this service.
 check "Grafana: RED dashboard provisioned" '"provisioned":true' -u admin:admin \
   "http://grafana.$O/api/dashboards/uid/java-service-red"

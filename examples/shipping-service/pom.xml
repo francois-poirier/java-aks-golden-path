@@ -39,6 +39,11 @@
             <groupId>com.azure</groupId>
             <artifactId>azure-messaging-eventhubs-checkpointstore-blob</artifactId>
         </dependency>
+        <dependency>
+            <!-- API only: the OTel agent provides the implementation at runtime. -->
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-api</artifactId>
+        </dependency>
     </dependencies>
     <build>
         <finalName>app</finalName>

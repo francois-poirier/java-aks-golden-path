@@ -28,6 +28,23 @@ jobs:
       - name: Grafana dashboards are valid JSON
         run: for f in platform/observability/dashboards/*.json; do jq -e .uid "$f" >/dev/null || exit 1; done
 
+  slo:
+    name: SLO rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Generated rules are up to date
+        run: python3 platform/observability/slo/generate.py --check
+      - name: promtool check and unit tests
+        run: |
+          docker run --rm -v "$PWD/platform/observability/slo:/slo" --entrypoint promtool \
+            prom/prometheus:v3.16.0 check rules /slo/rules.yaml
+          docker run --rm -v "$PWD/platform/observability/slo:/slo" --entrypoint promtool \
+            prom/prometheus:v3.16.0 test rules /slo/rules.test.yaml
+
   terraform:
     name: Terraform
     runs-on: ubuntu-24.04

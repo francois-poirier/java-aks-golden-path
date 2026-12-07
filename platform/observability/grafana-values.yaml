@@ -26,6 +26,13 @@ datasources:
               matcherRegex: trace_id
               datasourceUid: tempo
               url: "$${__value.raw}"
+      - name: Alertmanager
+        uid: alertmanager
+        type: alertmanager
+        url: http://prometheus-alertmanager.observability.svc.cluster.local:9093
+        jsonData:
+          implementation: prometheus
+          handleGrafanaManagedAlerts: false
       - name: Tempo
         uid: tempo
         type: tempo

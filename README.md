@@ -3,7 +3,8 @@
 A proof of concept of a paved path for Spring Boot services that use **Azure SQL** and **Event Hubs**,
 with observability **without code changes**. Two sample services share one Helm chart: `orders-service`
 handles an HTTP request, queries SQL and publishes an event; `shipping-service` consumes it. Tempo shows the
-whole flow as a single trace. Everything runs locally: Azure is emulated by
+whole flow as a single trace. Every service gets a RED dashboard, four SLOs and burn-rate alerts with no work
+from its team. Everything runs locally: Azure is emulated by
 [Floci-AZ](https://floci.io/floci-az/) and Kubernetes by minikube.
 
 - [Architecture](#architecture)
@@ -37,6 +38,7 @@ flowchart LR
       prom["Prometheus"]
       loki["Loki"]
       graf["Grafana"]
+      am["Alertmanager<br/>page / ticket"]
     end
   end
 
@@ -50,6 +52,7 @@ flowchart LR
   col -- metrics --> prom
   col -- logs --> loki
   graf --> tempo & prom & loki
+  prom -- SLO burn alerts --> am
 ```
 
 ### How the agent is injected
@@ -79,7 +82,8 @@ sequenceDiagram
 | Base service chart | `charts/java-service/` | platform |
 | Observability stack and dashboards | `platform/observability/` | platform |
 | Service values | `charts/java-service/examples/*.yaml` | service team |
-| Sample apps (no telemetry code) | `examples/orders-service/` (producer), `examples/shipping-service/` (consumer) | example |
+| SLOs, burn-rate alerts and runbook | `platform/observability/slo/`, `docs/runbooks/` | platform |
+| Sample apps (no telemetry code except marking a failed event) | `examples/orders-service/` (producer), `examples/shipping-service/` (consumer) | example |
 
 ## Quick start
 
@@ -92,6 +96,7 @@ make down    # removes the cluster, the emulator and the Terraform state
 
 `make up` can be re-run safely: it skips what already exists (about 20 seconds when everything is up).
 Each step is also a target (`make cluster`, `azure`, `observability`, `app`, `smoke`); `make help` lists them.
+`make test` runs the static tests (what CI runs) and `make slo-drill` rehearses an incident (see [SLOs and alerts](#slos-and-alerts)).
 
 ## Run the PoC step by step
 
@@ -165,8 +170,8 @@ Wait until every pod is `Running` and ready.
 ### 5. Build the sample apps inside the cluster
 
 ```bash
-minikube -p golden-path image build -t localhost/orders-service:0.1.1 examples/orders-service
-minikube -p golden-path image build -t localhost/shipping-service:0.1.0 examples/shipping-service
+minikube -p golden-path image build -t localhost/orders-service:0.2.0 examples/orders-service
+minikube -p golden-path image build -t localhost/shipping-service:0.2.0 examples/shipping-service
 ```
 
 ### 6. Create the Secrets and deploy the services
@@ -198,6 +203,10 @@ PASS  Prometheus: HTTP server metrics
 PASS  Loki: application log from this run
 PASS  Loki: shipping-service consumed the event
 PASS  Tempo: one trace orders-service -> Event Hubs -> shipping-service
+PASS  Prometheus: SLO burn alerts loaded
+PASS  Prometheus: SLO http-availability computed for orders-service
+PASS  Prometheus: SLO events-availability computed for shipping-service
+PASS  Prometheus: Alertmanager connected
 PASS  Grafana: RED dashboard provisioned
 PASS  Grafana: RED dashboard lists orders-service
 ```
@@ -239,6 +248,40 @@ undercount below it.
 
 The dashboard is code: `platform/observability/dashboards/*.json`, provisioned by `install.sh` and read-only in
 the UI. To change it, edit the JSON (or export it from Grafana) and run `make observability`.
+
+### SLOs and alerts
+
+Every service deployed with the chart gets four SLOs over 30 days, with no work from its team:
+
+| SLO | Objective | Bad event | Source |
+|---|---|---|---|
+| `http-availability` | 99.5% | HTTP request answered with a 5xx | OTel agent metrics |
+| `http-latency` | 99% | HTTP request slower than 500 ms | OTel agent metrics |
+| `events-availability` | 99.5% | event whose `process` span ended in error | Tempo span metrics |
+| `events-latency` | 99% | event processed in more than 512 ms | Tempo span metrics |
+
+Alerts follow the multi-window, multi-burn-rate method of the
+[Google SRE Workbook](https://sre.google/workbook/alerting-on-slos/):
+
+- `SLOErrorBudgetBurnFast` → Alertmanager receiver **page**. Fires when 2% of the monthly budget goes in 1 hour
+  (or 5% in 6 hours), confirmed by a short window, and only with at least 100 events in the long window.
+- `SLOErrorBudgetBurnSlow` → receiver **ticket**. Fires when 10% of the budget goes in 1 or 3 days.
+- Both link to the dashboard and to the [runbook](docs/runbooks/slo-burn.md).
+
+The receivers are empty on purpose: wire PagerDuty or Opsgenie into `page` and Jira, Teams or Slack into
+`ticket` in `platform/observability/prometheus-values.yaml`. Firing alerts appear in Grafana
+(**Alerting → Alert rules**, and **Alerting → Active notifications** with *Choose Alertmanager* set to
+`Alertmanager`, which shows where each one was routed) and in the Alertmanager UI
+(`kubectl -n observability port-forward svc/prometheus-alertmanager 9093:9093`).
+
+**Rehearse an incident.** `make slo-drill` makes `orders-service` fail half of 200 requests and waits until
+Alertmanager pages (about 2 minutes). `make slo-drill MODE=event` makes `shipping-service` fail half of the
+events instead. The page clears 5 to 30 minutes later; the ticket stays for hours, as after a real incident.
+
+**Change an SLO.** The objectives, windows and burn rates are one table in
+`platform/observability/slo/generate.py`. Edit it, run the script (it regenerates `rules.yaml` and
+`prometheus-slo-values.yaml`), run `make test` (the promtool unit tests replay outages, slow leaks and low
+traffic), then `make observability`.
 
 ### Explore
 
@@ -297,6 +340,20 @@ Minimum requirements in the application:
 - Event Hubs consumers use `EventProcessorClient` with a Blob checkpoint store
   (`azure.eventHubs.checkpointStore.enabled=true`) and their **own consumer group**, never `$Default`.
   The agent continues the producer's trace in the `process` span: no tracing code is needed.
+- In `processEvent`, **catch every exception**: one that escapes makes the SDK close the partition (in the
+  emulator it then stayed stuck). To count the failed event in the `events-availability` SLO, mark the
+  span, the only telemetry line the golden path asks for (dependency `io.opentelemetry:opentelemetry-api`,
+  implemented by the agent):
+
+  ```java
+  } catch (RuntimeException e) {
+    Span.current().setStatus(StatusCode.ERROR, e.getMessage());
+    Span.current().recordException(e);
+    log.error("event not processed", e);
+  } finally {
+    ctx.updateCheckpoint();
+  }
+  ```
 
 ## Guardrails (values.schema.json)
 
@@ -323,6 +380,9 @@ Minimum requirements in the application:
 - Blob is served on the emulator port (`http://host.minikube.internal:4577/<account>`), not on
   `<account>.blob.core.windows.net`. Locally the provider sets `features.storage.data_plane_available = false`,
   otherwise it would call the real Azure endpoints.
+- After an exception escaped `processEvent`, the SDK closed the partition and then kept claiming and losing it
+  (`LOST_PARTITION_OWNERSHIP`), so its events piled up unprocessed until the pod restarted. Not checked on
+  Azure; the contract above avoids the situation anywhere.
 
 ## CI
 
@@ -330,6 +390,7 @@ Minimum requirements in the application:
 
 - **Helm chart:** `./scripts/test-chart.sh` (lint, manifest validation, agent injection and guardrail tests).
 - **Terraform:** `fmt -check`, `init -lockfile=readonly` and `validate`.
+- **SLO rules:** generated rules up to date with `generate.py`, `promtool check rules` and the promtool unit tests.
 
 CI does not start Floci-AZ or a cluster; use `./scripts/smoke-test.sh` locally for the end-to-end check.
 
