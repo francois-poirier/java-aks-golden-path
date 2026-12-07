@@ -5,6 +5,7 @@ with observability **without code changes**. Everything runs locally: Azure is e
 [Floci-AZ](https://floci.io/floci-az/) and Kubernetes by minikube.
 
 - [Architecture](#architecture)
+- [Quick start](#quick-start)
 - [Run the PoC step by step](#run-the-poc-step-by-step)
 - [Explore the telemetry](#explore-the-telemetry)
 - [Troubleshooting](#troubleshooting)
@@ -73,7 +74,21 @@ sequenceDiagram
 | Service values | `charts/java-service/examples/*.yaml` | service team |
 | Sample app (no telemetry code) | `examples/orders-service/` | example |
 
+## Quick start
+
+With the [prerequisites](#0-prerequisites) installed:
+
+```bash
+make up      # every step below + smoke test (about 5 minutes the first time)
+make down    # removes the cluster, the emulator and the Terraform state
+```
+
+`make up` can be re-run safely: it skips what already exists (about 20 seconds when everything is up).
+Each step is also a target (`make cluster`, `azure`, `observability`, `app`, `smoke`); `make help` lists them.
+
 ## Run the PoC step by step
+
+These are the commands `make up` runs, for when you want to follow or debug each step.
 
 ```mermaid
 flowchart TD
@@ -198,6 +213,8 @@ In **Explore**, pick a data source and run:
 | Loki | `{service_name="orders-service"}` | Application logs |
 
 ## Clean up
+
+`make down`, or by hand:
 
 ```bash
 minikube delete -p golden-path
