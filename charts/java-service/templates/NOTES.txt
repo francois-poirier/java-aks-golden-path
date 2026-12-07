@@ -1,0 +1,16 @@
+{{ include "java-service.fullname" . }} desplegado (equipo: {{ .Values.owner.team }}).
+
+{{- if .Values.observability.enabled }}
+OpenTelemetry Java Agent {{ .Values.observability.agent.tag }} activo -> {{ .Values.observability.exporter.endpoint }}
+  Trazas:   Grafana > Explore > Tempo   (service.name = {{ include "java-service.serviceName" . }})
+  Métricas: Grafana > Explore > Prometheus  p.ej. http_server_request_duration_seconds_count{job=~".*{{ include "java-service.serviceName" . }}"}
+  Logs:     Grafana > Explore > Loki    {service_name="{{ include "java-service.serviceName" . }}"}
+{{- else }}
+AVISO: observability.enabled=false -> este servicio NO emite telemetría.
+{{- end }}
+{{- if .Values.azure.sql.enabled }}
+Requiere el Secret {{ default (printf "%s-sql" .Release.Name) .Values.azure.sql.existingSecret }} (url, username, password).
+{{- end }}
+{{- if .Values.azure.eventHubs.enabled }}
+Requiere el Secret {{ default (printf "%s-eventhubs" .Release.Name) .Values.azure.eventHubs.existingSecret }} (connection-string).
+{{- end }}

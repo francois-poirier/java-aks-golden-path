@@ -1,0 +1,176 @@
+{{- $fullName := include "java-service.fullname" . -}}
+{{- $otel := .Values.observability -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}
+  labels:
+    {{- include "java-service.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "java-service.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "java-service.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        golden-path/otel-agent: {{ ternary $otel.agent.tag "disabled" $otel.enabled | quote }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if $otel.enabled }}
+      initContainers:
+        # Copia el agente a un volumen compartido: la imagen de la app no cambia.
+        - name: otel-agent
+          image: "{{ $otel.agent.image }}:{{ $otel.agent.tag }}"
+          imagePullPolicy: IfNotPresent
+          command: ["cp", "{{ $otel.agent.jarPathInImage }}", "/otel-agent/opentelemetry-javaagent.jar"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - name: otel-agent
+              mountPath: /otel-agent
+      {{- end }}
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.containerPort }}
+              protocol: TCP
+          env:
+            # --- Downward API (identidad del pod para OTel) ---
+            - name: K8S_NAMESPACE_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: K8S_POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: K8S_NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+
+            # --- JVM + agente ---
+            - name: JAVA_TOOL_OPTIONS
+              value: {{ include "java-service.javaToolOptions" . | quote }}
+            {{- if $otel.enabled }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ include "java-service.serviceName" . | quote }}
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: {{ include "java-service.otelResourceAttributes" . | quote }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ $otel.exporter.endpoint | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: {{ $otel.exporter.protocol | quote }}
+            - name: OTEL_TRACES_EXPORTER
+              value: {{ ternary "otlp" "none" $otel.traces.enabled | quote }}
+            - name: OTEL_TRACES_SAMPLER
+              value: {{ $otel.traces.sampler | quote }}
+            - name: OTEL_TRACES_SAMPLER_ARG
+              value: {{ $otel.traces.samplerArg | quote }}
+            - name: OTEL_METRICS_EXPORTER
+              value: {{ ternary "otlp" "none" $otel.metrics.enabled | quote }}
+            - name: OTEL_METRIC_EXPORT_INTERVAL
+              value: {{ $otel.metrics.exportIntervalMillis | quote }}
+            - name: OTEL_LOGS_EXPORTER
+              value: {{ ternary "otlp" "none" $otel.logs.enabled | quote }}
+            # Copia atributos MDC y contexto del logger a los logs exportados a Loki.
+            - name: OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_LOG_ATTRIBUTES
+              value: "true"
+            - name: OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES
+              value: "*"
+            {{- end }}
+
+            {{- if .Values.azure.sql.enabled }}
+            {{- $sqlSecret := default (printf "%s-sql" .Release.Name) .Values.azure.sql.existingSecret }}
+            # --- Azure SQL (Spring Boot DataSource) ---
+            - name: SPRING_DATASOURCE_URL
+              valueFrom: { secretKeyRef: { name: {{ $sqlSecret }}, key: url } }
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom: { secretKeyRef: { name: {{ $sqlSecret }}, key: username } }
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $sqlSecret }}, key: password } }
+            {{- end }}
+
+            {{- if .Values.azure.eventHubs.enabled }}
+            {{- $ehSecret := default (printf "%s-eventhubs" .Release.Name) .Values.azure.eventHubs.existingSecret }}
+            # --- Event Hubs (Spring Cloud Azure; relaxed binding: sin guiones) ---
+            - name: SPRING_CLOUD_AZURE_EVENTHUBS_CONNECTIONSTRING
+              valueFrom: { secretKeyRef: { name: {{ $ehSecret }}, key: connection-string } }
+            - name: SPRING_CLOUD_AZURE_EVENTHUBS_EVENTHUBNAME
+              value: {{ .Values.azure.eventHubs.eventHubName | quote }}
+            - name: SPRING_CLOUD_AZURE_EVENTHUBS_CONSUMER_CONSUMERGROUP
+              value: {{ .Values.azure.eventHubs.consumerGroup | quote }}
+            {{- end }}
+
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          {{- if .Values.probes.enabled }}
+          startupProbe:
+            httpGet: { path: {{ .Values.probes.startup.path }}, port: http }
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          livenessProbe:
+            httpGet: { path: {{ .Values.probes.liveness.path }}, port: http }
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+          readinessProbe:
+            httpGet: { path: {{ .Values.probes.readiness.path }}, port: http }
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $otel.enabled }}
+            - name: otel-agent
+              mountPath: /otel-agent
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- if $otel.enabled }}
+        - name: otel-agent
+          emptyDir:
+            sizeLimit: 64Mi
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

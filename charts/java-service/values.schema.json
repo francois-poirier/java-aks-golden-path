@@ -1,0 +1,154 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "java-service golden path values",
+  "type": "object",
+  "required": ["owner", "image", "resources", "observability"],
+  "properties": {
+    "owner": {
+      "type": "object",
+      "required": ["team"],
+      "properties": {
+        "team": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,40}$",
+          "description": "Equipo propietario (minúsculas y guiones)."
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "required": ["repository", "tag"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "not": { "enum": ["latest"] },
+          "description": "Tag inmutable. 'latest' está prohibido."
+        },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "replicaCount": { "type": "integer", "minimum": 0 },
+    "containerPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "environment": { "type": "string", "minLength": 1 },
+    "resources": {
+      "type": "object",
+      "required": ["limits", "requests"],
+      "properties": {
+        "limits": {
+          "type": "object",
+          "required": ["memory"]
+        }
+      }
+    },
+    "jvm": {
+      "type": "object",
+      "properties": {
+        "maxRamPercentage": { "type": "number", "minimum": 25, "maximum": 85 },
+        "extraOptions": { "type": "string" }
+      }
+    },
+    "env": {
+      "type": "object",
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "JAVA_TOOL_OPTIONS",
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_SERVICE_NAME",
+            "SPRING_DATASOURCE_PASSWORD",
+            "SPRING_CLOUD_AZURE_EVENTHUBS_CONNECTIONSTRING"
+          ]
+        }
+      },
+      "additionalProperties": { "type": "string" },
+      "description": "Variables gestionadas por la plataforma no se pueden sobrescribir aquí (usa jvm.extraOptions / observability.*)."
+    },
+    "azure": {
+      "type": "object",
+      "properties": {
+        "sql": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "existingSecret": { "type": "string" }
+          }
+        },
+        "eventHubs": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "existingSecret": { "type": "string" },
+            "eventHubName": { "type": "string", "minLength": 1 },
+            "consumerGroup": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "observability": {
+      "type": "object",
+      "required": ["enabled", "agent", "exporter"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "agent": {
+          "type": "object",
+          "required": ["image", "tag", "jarPathInImage"],
+          "properties": {
+            "image": { "type": "string", "minLength": 1 },
+            "tag": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+              "description": "Versión exacta del agente (semver), nunca 'latest'."
+            },
+            "jarPathInImage": { "type": "string", "pattern": "^/.+\\.jar$" }
+          }
+        },
+        "exporter": {
+          "type": "object",
+          "required": ["endpoint", "protocol"],
+          "properties": {
+            "endpoint": { "type": "string", "pattern": "^https?://[^/]+(:[0-9]+)?/?$" },
+            "protocol": { "enum": ["http/protobuf", "grpc"] }
+          }
+        },
+        "traces": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "sampler": {
+              "enum": [
+                "always_on",
+                "always_off",
+                "traceidratio",
+                "parentbased_always_on",
+                "parentbased_always_off",
+                "parentbased_traceidratio"
+              ]
+            },
+            "samplerArg": { "type": "string", "pattern": "^(0(\\.[0-9]+)?|1(\\.0+)?)$" }
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "exportIntervalMillis": { "type": "integer", "minimum": 5000 }
+          }
+        },
+        "logs": {
+          "type": "object",
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "resourceAttributes": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "extraAgentOptions": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^-D[a-zA-Z0-9._-]+=.*$" }
+        }
+      }
+    }
+  }
+}

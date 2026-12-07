@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# End-to-end check of the golden path, run from a temporary pod in the cluster.
+#   ./scripts/smoke-test.sh [release] [namespace]
+set -euo pipefail
+RELEASE="${1:-orders-service}"
+NS="${2:-orders}"
+
+kubectl -n "$NS" rollout status "deploy/${RELEASE}-java-service" --timeout=240s
+
+kubectl -n "$NS" run "smoke-$$" -i --rm --quiet --restart=Never --image=curlimages/curl:8.11.1 \
+  --env="SVC=$RELEASE" --env="URL=http://${RELEASE}-java-service/order" -- sh -s <<'EOF'
+O=observability.svc.cluster.local
+START=$(date +%s)
+failed=0
+
+# check <name> <expected text> <curl args...>: retries for about 2 minutes
+check() {
+  name=$1; expected=$2; shift 2
+  for i in $(seq 1 24); do
+    if curl -s -m 30 "$@" | grep -q "$expected"; then echo "PASS  $name"; return; fi
+    sleep 5
+  done
+  echo "FAIL  $name"; failed=1
+}
+
+check "app: SQL query + Event Hubs send" '^ok ' "$URL"
+check "Tempo: trace from this run" '"traceID"' -G "http://tempo.$O:3200/api/search" \
+  --data-urlencode "q={resource.service.name=\"$SVC\" && name=\"GET /order\" && status!=error}" \
+  -d "start=$START" -d "end=$((START + 600))"
+check "Prometheus: HTTP server metrics" '"value"' -G "http://prometheus-server.$O/api/v1/query" \
+  --data-urlencode "query=http_server_request_duration_seconds_count{job=~\".*/$SVC\",http_route=\"/order\"}"
+check "Loki: application log from this run" '"values"' -G "http://loki.$O:3100/loki/api/v1/query_range" \
+  --data-urlencode "query={service_name=\"$SVC\"} |= \"order processed\"" -d "start=${START}000000000"
+exit $failed
+EOF

@@ -1,0 +1,9 @@
+# Lo ÚNICO que escribe un equipo para desplegar en local.
+# helm upgrade --install orders-service charts/java-service -n orders \
+#   -f charts/java-service/examples/orders-service-local.yaml
+owner:
+  team: orders
+image:
+  repository: localhost/orders-service   # minikube -p golden-path image build -t localhost/orders-service:0.1.1 examples/orders-service
+  tag: "0.1.1"
+environment: local

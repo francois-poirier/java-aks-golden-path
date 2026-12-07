@@ -1,0 +1,32 @@
+# Floci-AZ: emulador local de Azure (https://floci.io/floci-az/)
+# Uso:  docker compose -f infra/floci/compose.yaml up -d
+#
+# Notas del Golden Path:
+#  - TLS es OBLIGATORIO para el provider azurerm de Terraform (valida la cadena TLS).
+#  - Event Hubs: Floci-AZ NO expone Microsoft.EventHub por ARM (404, probado en 0.18.0).
+#    Los hubs se declaran aquí; el namespace lo crea Terraform con la API del emulador.
+#  - Azure SQL: el plano de datos (TDS) está apagado por defecto; se activa en modo
+#    "managed", que lanza un contenedor mssql/server por Docker.
+services:
+  floci-az:
+    image: floci/floci-az:0.18.0
+    container_name: floci-az
+    ports:
+      - "4577:4577"     # ARM (HTTP y HTTPS comparten puerto) + CA en /_floci/tls-cert
+      # NO publicar 5672: lo reserva el broker (Artemis) que Floci-AZ crea para Event Hubs.
+    environment:
+      FLOCI_AZ_TLS_ENABLED: "true"
+      # Event Hubs: <nombre>:<particiones>. $Default se crea siempre como consumer group.
+      FLOCI_AZ_SERVICES_EVENT_HUB_ENTITIES: "orders:4"
+      # Azure SQL: plano de datos real (SQL Server en contenedor).
+      FLOCI_AZ_SERVICES_SQL_PROVIDER: "managed"
+      FLOCI_AZ_SERVICES_SQL_ACCEPT_EULA: "Y"
+      # Publica el puerto TDS en el host (por defecto es dinámico) para que
+      # minikube lo alcance vía host.minikube.internal:1433.
+      FLOCI_AZ_DOCKER_ENDPOINT_MODE: "published"
+      FLOCI_AZ_SERVICES_SQL_DEFAULT_PORT: "1433"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/app/data:Z           # persiste la CA entre reinicios (si no, se regenera)
+    security_opt:
+      - label=disable                # Fedora/SELinux: permite usar el docker.sock

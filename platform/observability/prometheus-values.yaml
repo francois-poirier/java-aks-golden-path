@@ -1,0 +1,29 @@
+# prometheus-community/prometheus, mínimo para local (32 GB RAM, sin extras).
+server:
+  extraFlags:
+    - web.enable-lifecycle
+    - web.enable-otlp-receiver     # recibe métricas OTLP del collector
+    - web.enable-remote-write-receiver   # métricas del metrics-generator de Tempo
+  persistentVolume:
+    size: 8Gi
+  retention: 7d
+
+# Prometheus 3: atributos de recurso OTel útiles como labels (cardinalidad acotada).
+serverFiles:
+  prometheus.yml:
+    otlp:
+      promote_resource_attributes:
+        - service.namespace
+        - service.version
+        - deployment.environment.name
+        - k8s.namespace.name
+        - k8s.deployment.name
+
+alertmanager:
+  enabled: false
+prometheus-pushgateway:
+  enabled: false
+prometheus-node-exporter:
+  enabled: false
+kube-state-metrics:
+  enabled: true

@@ -1,0 +1,9 @@
+.floci/
+infra/floci/data/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+.idea/
+.claude/
+**/target/

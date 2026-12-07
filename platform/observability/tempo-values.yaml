@@ -1,0 +1,19 @@
+# grafana/tempo (monolítico) con receptor OTLP.
+tempo:
+  retention: 72h
+  receivers:
+    otlp:
+      protocols:
+        grpc: { endpoint: "0.0.0.0:4317" }
+        http: { endpoint: "0.0.0.0:4318" }
+  # Genera métricas RED (span-metrics) y service graph en Prometheus.
+  metricsGenerator:
+    enabled: true
+    remoteWriteUrl: http://prometheus-server.observability.svc.cluster.local/api/v1/write
+  overrides:
+    defaults:
+      metrics_generator:
+        processors: [service-graphs, span-metrics]
+persistence:
+  enabled: true
+  size: 8Gi

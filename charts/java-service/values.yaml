@@ -1,0 +1,122 @@
+# =============================================================================
+# java-service · valores por defecto del Golden Path
+# Lo que un equipo DEBE rellenar:  image.repository, image.tag, owner.team
+# Todo lo demás tiene un valor por defecto seguro.
+# =============================================================================
+
+nameOverride: ""
+fullnameOverride: ""
+# service.name en OpenTelemetry (trazas/métricas/logs). Por defecto: nombre del release.
+serviceName: ""
+
+# Propietario del servicio. Se propaga a labels de K8s y a service.namespace de OTel.
+owner:
+  team: ""            # OBLIGATORIO
+
+image:
+  repository: ""      # OBLIGATORIO, p.ej. ghcr.io/mi-org/orders-service
+  tag: ""             # OBLIGATORIO, nunca "latest"
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+containerPort: 8080
+
+service:
+  type: ClusterIP
+  port: 80
+
+# Entorno lógico (deployment.environment.name en OTel).
+environment: local
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    memory: 1Gi       # OBLIGATORIO: la JVM dimensiona el heap a partir de este límite
+
+jvm:
+  # % de la memoria del contenedor para heap. Deja margen para metaspace,
+  # threads y el propio agente de OTel (~50-100 MiB).
+  maxRamPercentage: 75
+  # Opciones JVM extra del equipo, se AÑADEN a JAVA_TOOL_OPTIONS.
+  extraOptions: ""
+
+# Spring Boot Actuator activa liveness/readiness automáticamente en Kubernetes.
+probes:
+  enabled: true
+  startup:
+    path: /actuator/health/liveness
+    failureThreshold: 30   # 30 x 5s = 150s para arrancar
+    periodSeconds: 5
+  liveness:
+    path: /actuator/health/liveness
+    periodSeconds: 10
+  readiness:
+    path: /actuator/health/readiness
+    periodSeconds: 5
+
+# Variables de entorno adicionales (mapa nombre -> valor).
+env: {}
+
+# -----------------------------------------------------------------------------
+# Dependencias Azure: las credenciales SIEMPRE vienen de Secrets existentes,
+# nunca de values en texto plano (ver infra/terraform/create-k8s-secrets.sh).
+# -----------------------------------------------------------------------------
+azure:
+  sql:
+    enabled: true
+    # Secret con claves: url, username, password. Por defecto: <release>-sql
+    existingSecret: ""
+  eventHubs:
+    enabled: true
+    # Secret con clave: connection-string. Por defecto: <release>-eventhubs
+    existingSecret: ""
+    eventHubName: orders
+    consumerGroup: "$Default"
+
+# -----------------------------------------------------------------------------
+# Observabilidad: OpenTelemetry Java Agent (auto-instrumentación sin código)
+# -----------------------------------------------------------------------------
+observability:
+  enabled: true        # kill switch: false = la app arranca sin agente
+
+  agent:
+    # Imagen oficial que contiene /javaagent.jar. Fijar versión: el agente
+    # instrumenta bytecode, un cambio de versión es un cambio de producción.
+    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-java
+    tag: "2.11.0"
+    jarPathInImage: /javaagent.jar
+
+  # Todo sale por OTLP hacia el OpenTelemetry Collector de la plataforma,
+  # que enruta: trazas -> Tempo, métricas -> Prometheus, logs -> Loki.
+  # Los equipos NO configuran backends: si mañana cambia el backend, solo cambia el collector.
+  exporter:
+    endpoint: http://otel-collector.observability.svc.cluster.local:4318
+    protocol: http/protobuf      # http/protobuf | grpc (grpc => puerto 4317)
+
+  traces:
+    enabled: true
+    sampler: parentbased_traceidratio
+    samplerArg: "1.0"            # 100% en local; bajar en entornos con tráfico real
+
+  metrics:
+    enabled: true
+    exportIntervalMillis: 30000
+
+  logs:
+    enabled: true                # captura Logback/Log4j vía el agente, con trace_id/span_id
+
+  # Atributos de recurso extra (clave -> valor).
+  resourceAttributes: {}
+
+  # Flags -D del agente, p.ej. "-Dotel.instrumentation.jdbc-datasource.enabled=true"
+  extraAgentOptions: []
+
+podAnnotations: {}
+podLabels: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
