@@ -77,7 +77,7 @@ sequenceDiagram
 | Local Azure emulator | `infra/floci/` | platform |
 | Data infrastructure (Terraform) | `infra/terraform/` | platform |
 | Base service chart | `charts/java-service/` | platform |
-| Observability stack | `platform/observability/` | platform |
+| Observability stack and dashboards | `platform/observability/` | platform |
 | Service values | `charts/java-service/examples/*.yaml` | service team |
 | Sample apps (no telemetry code) | `examples/orders-service/` (producer), `examples/shipping-service/` (consumer) | example |
 
@@ -198,6 +198,8 @@ PASS  Prometheus: HTTP server metrics
 PASS  Loki: application log from this run
 PASS  Loki: shipping-service consumed the event
 PASS  Tempo: one trace orders-service -> Event Hubs -> shipping-service
+PASS  Grafana: RED dashboard provisioned
+PASS  Grafana: RED dashboard lists orders-service
 ```
 
 ## Explore the telemetry
@@ -219,6 +221,26 @@ Then open Grafana at <http://localhost:3000> (user `admin`, password `admin`):
 ```bash
 kubectl -n observability port-forward svc/grafana 3000:80
 ```
+
+### RED dashboard
+
+**Dashboards → Golden Path → Java service · RED** shows, for the service picked at the top, the three signals
+users feel: **R**ate (requests or events per second), **E**rrors (% failed) and **D**uration (p50/p95/p99).
+Every service deployed with the chart appears in the list, with no work from its team.
+
+| Section | Source | Shows data for |
+|---|---|---|
+| HTTP server | OTel agent metric `http.server.request.duration` (health probes excluded) | services that serve HTTP (`orders-service`) |
+| Event Hubs consumer | Tempo span metrics of `process` spans | services that consume events (`shipping-service`) |
+
+The dots on the Duration panels are **exemplars**: hover one and pick *Query with Tempo* to open the trace of that
+exact request or event. The consumer panels are derived from traces, so they are exact at 100% sampling and an
+undercount below it.
+
+The dashboard is code: `platform/observability/dashboards/*.json`, provisioned by `install.sh` and read-only in
+the UI. To change it, edit the JSON (or export it from Grafana) and run `make observability`.
+
+### Explore
 
 In **Explore**, pick a data source and run:
 

@@ -27,6 +27,9 @@ install() { # install <release> <chart> <version> <values file>
 install prometheus     prometheus-community/prometheus        "$PROMETHEUS_CHART_VERSION"     prometheus-values.yaml
 install loki           grafana/loki                           "$LOKI_CHART_VERSION"           loki-values.yaml
 install tempo          grafana-community/tempo                "$TEMPO_CHART_VERSION"          tempo-values.yaml
+# Dashboards as code: every JSON file in dashboards/ is provisioned in Grafana.
+kubectl -n "$NS" create configmap grafana-dashboards-golden-path --from-file="$DIR/dashboards/" \
+  --dry-run=client -o yaml | kubectl apply -f -
 install grafana        grafana-community/grafana              "$GRAFANA_CHART_VERSION"        grafana-values.yaml
 install otel-collector open-telemetry/opentelemetry-collector "$OTEL_COLLECTOR_CHART_VERSION" otel-collector-values.yaml
 

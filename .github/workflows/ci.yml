@@ -25,6 +25,8 @@ jobs:
         with:
           version: v3.17.3
       - run: ./scripts/test-chart.sh
+      - name: Grafana dashboards are valid JSON
+        run: for f in platform/observability/dashboards/*.json; do jq -e .uid "$f" >/dev/null || exit 1; done
 
   terraform:
     name: Terraform

@@ -46,5 +46,12 @@ if [ -n "$CONSUMER" ]; then
     --data-urlencode "q={resource.service.name=\"$SVC\" && name=\"GET /order\"} >> {resource.service.name=\"$CONSUMER\" && kind=consumer && status!=error}" \
     -d "start=$START" -d "end=$((START + 600))"
 fi
+
+# RED dashboard: provisioned from Git, and its service list (through Grafana) has this service.
+check "Grafana: RED dashboard provisioned" '"provisioned":true' -u admin:admin \
+  "http://grafana.$O/api/dashboards/uid/java-service-red"
+check "Grafana: RED dashboard lists $SVC" "/$SVC\"" -u admin:admin -G \
+  "http://grafana.$O/api/datasources/uid/prometheus/resources/api/v1/label/job/values" \
+  --data-urlencode "match[]=target_info"
 exit $failed
 EOF

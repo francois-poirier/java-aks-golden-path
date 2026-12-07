@@ -9,7 +9,11 @@ tempo:
   # Generates RED metrics (span-metrics) and the service graph in Prometheus.
   metricsGenerator:
     enabled: true
-    remoteWriteUrl: http://prometheus-server.observability.svc.cluster.local/api/v1/write
+    storage:
+      path: /tmp/tempo
+      remote_write:
+        - url: http://prometheus-server.observability.svc.cluster.local/api/v1/write
+          send_exemplars: true   # trace_id on span-metric samples (Grafana links them to Tempo)
   overrides:
     defaults:
       metrics_generator:

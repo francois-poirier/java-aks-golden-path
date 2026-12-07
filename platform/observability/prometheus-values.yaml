@@ -4,6 +4,7 @@ server:
     - web.enable-lifecycle
     - web.enable-otlp-receiver     # receives OTLP metrics from the collector
     - web.enable-remote-write-receiver   # metrics from the Tempo metrics-generator
+    - enable-feature=exemplar-storage   # trace_id exemplars: jump from a latency spike to its trace
   persistentVolume:
     size: 8Gi
   retention: 7d

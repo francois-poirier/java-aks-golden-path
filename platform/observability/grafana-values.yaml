@@ -11,7 +11,9 @@ datasources:
         isDefault: true
         jsonData:
           exemplarTraceIdDestinations:
-            - name: trace_id
+            - name: trace_id            # OTel agent metrics (HTTP)
+              datasourceUid: tempo
+            - name: traceID             # Tempo span metrics (Event Hubs consumers)
               datasourceUid: tempo
       - name: Loki
         uid: loki
@@ -42,3 +44,20 @@ datasources:
             datasourceUid: prometheus
           nodeGraph:
             enabled: true
+
+# Golden path dashboards, provisioned from platform/observability/dashboards/
+# (install.sh turns that folder into the ConfigMap below). Read-only in the UI:
+# change the JSON in Git instead.
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: golden-path
+        folder: Golden Path
+        type: file
+        disableDeletion: true
+        allowUiUpdates: false
+        options:
+          path: /var/lib/grafana/dashboards/golden-path
+dashboardsConfigMaps:
+  golden-path: grafana-dashboards-golden-path
